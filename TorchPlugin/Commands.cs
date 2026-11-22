@@ -249,7 +249,7 @@ namespace TorchPlugin
             Respond("Grids hidden.");
         }
 
-        [Command("gm conveyors", "Count conveyor blocks in the grid group you're looking at")]
+        [Command("gm conv", "Count conveyor blocks in the grid group you're looking at")]
         [Permission(MyPromoteLevel.None)]
         public void CountConveyors()
         {
