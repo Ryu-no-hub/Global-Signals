@@ -5,6 +5,11 @@ using NLog;
 using System.Text;
 using Sandbox.Game;
 using System;
+using System.Collections.Generic;
+using Sandbox.Common.ObjectBuilders;
+using Sandbox.Game.Entities;
+using Sandbox.ModAPI;
+using VRageMath;
 
 namespace TorchPlugin
 {
@@ -242,6 +247,80 @@ namespace TorchPlugin
         {
             Plugin.RemoveGpsFromAllPlayers();
             Respond("Grids hidden.");
+        }
+
+        [Command("gm conveyors", "Count conveyor blocks in the grid group you're looking at")]
+        [Permission(MyPromoteLevel.None)]
+        public void CountConveyors()
+        {
+            var player = Context?.Player;
+            if (player == null)
+                return;
+
+            var controlled = player.Controller?.ControlledEntity;
+            if (controlled == null)
+            {
+                Respond("You are not controlling anything.");
+                return;
+            }
+
+            // Raycast from the player's head/camera forward to find the grid.
+            var headMatrix = controlled.GetHeadMatrix(true, true, false, false);
+            Vector3D from = headMatrix.Translation;
+            Vector3D forward = headMatrix.Forward;
+            const double range = 100.0;
+
+            IHitInfo hit;
+            MyCubeGrid grid = null;
+            if (MyAPIGateway.Physics.CastRay(from, from + forward * range, out hit, 15) && hit != null)
+                grid = hit.HitEntity as MyCubeGrid;
+
+            if (grid == null)
+            {
+                Respond("You are not looking at a grid within 100 m.");
+                return;
+            }
+
+            // Find the mechanical grid group containing the grid.
+            var gridsInGroup = new List<MyCubeGrid>();
+            foreach (var group in MyCubeGridGroups.Static.Mechanical.Groups)
+            {
+                bool found = false;
+                foreach (var node in group.Nodes)
+                {
+                    if (node.NodeData == grid)
+                    {
+                        found = true;
+                        break;
+                    }
+                }
+                if (found)
+                {
+                    foreach (var node in group.Nodes)
+                        gridsInGroup.Add(node.NodeData);
+                    break;
+                }
+            }
+            if (gridsInGroup.Count == 0)
+                gridsInGroup.Add(grid);
+
+            // Count conveyor blocks (tubes + connectors + sorters; ConveyorTurretBase excluded).
+            int count = 0;
+            foreach (var g in gridsInGroup)
+            {
+                if (g == null || g.Closed || g.MarkedForClose)
+                    continue;
+                foreach (var slim in g.GetBlocks())
+                {
+                    var t = slim.BlockDefinition.Id.TypeId;
+                    if (t == typeof(MyObjectBuilder_Conveyor)
+                        || t == typeof(MyObjectBuilder_ConveyorConnector)
+                        || t == typeof(MyObjectBuilder_ConveyorSorter))
+                        count++;
+                }
+            }
+
+            Respond($"Grid group '{grid.DisplayName}' ({gridsInGroup.Count} grid(s)) has {count} conveyor block(s).");
         }
     }
 }
