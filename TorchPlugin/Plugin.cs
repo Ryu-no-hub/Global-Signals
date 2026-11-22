@@ -120,12 +120,6 @@ namespace TorchPlugin
             var configPath = Path.Combine(StoragePath, ConfigFileName);
             config = PersistentConfig<PluginConfig>.Load(Log, configPath);
 
-            //// Faction Scores
-            //var configFileFS = Path.Combine(StoragePath, "playerScores.json");
-            //if (File.Exists(configFileFS))
-            //    Scores = JsonConvert.DeserializeObject<Dictionary<long, TorchPlayerInfo>>(File.ReadAllText(configFileFS)) ?? new Dictionary<long, TorchPlayerInfo>();
-
-
             // Faction Scores
             TorchPlayersCache.Load(StoragePath);
             LoadScores(StoragePath);
@@ -308,7 +302,7 @@ namespace TorchPlugin
                     _gridFirstSeen.Clear();
                     _gridLastPos.Clear();
                     _gridsSeeded = false;
-                    //AttachHandlers();
+                    AttachHandlers();
                     break;
 
                 case TorchSessionState.Unloading:
@@ -495,42 +489,6 @@ namespace TorchPlugin
 
                 FactionScoreManager.TickActivity();
                 FactionScoreManager.TickMovement();
-                //if (Config.FactionScore)
-                //{
-                //    // current UTC time
-                //    var utcNow = DateTime.UtcNow;
-
-                //    // "Local" time in UTC+3 (no DST assumed)
-                //    var mskNow = utcNow + TimeSpan.FromHours(3);
-
-                //    // Today 21:00 in UTC+3
-                //    var mskNine = mskNow.Date.AddHours(21);
-
-                //    // Corresponding UTC moment
-                //    var utcNine = mskNine - TimeSpan.FromHours(3);
-
-                //    //bool shouldRunDaily = utcNow >= utcNine && lastScoreTime < utcNine;   // 21:00 UTC+3 once per day
-
-                //    //bool shouldRunRestart = (utcNow - lastScoreTime > TimeSpan.FromHours(1)) || (passed_5min == 1); // 5 minutes after restart
-                //    bool shouldRunRestart = (passed_5min == 1); // 5 minutes after restart
-
-
-                //    //if (/*AnyPlayerOnline() &&*/ (shouldRunDaily || shouldRunRestart))
-                //    if (/*AnyPlayerOnline() &&*/ shouldRunRestart)
-                //    {
-                //        passed_5min = 2;
-                //        launchTime = DateTime.UtcNow;
-
-                //        StringBuilder resultSB = new StringBuilder();
-                //        //Log.Info($"shouldRunDaily: {shouldRunDaily}, shouldRunRestart: {shouldRunRestart}, lastScoreTime: {lastScoreTime}, utcNow: {utcNow}");
-                //        Log.Info($"shouldRunRestart: {shouldRunRestart}, lastScoreTime: {launchTime}, utcNow: {utcNow}");
-                //        resultSB = UpdateFactionsList(resultSB);
-                //        resultSB = ScoreFactions(resultSB);
-                //        MyVisualScriptLogicProvider.SendChatMessage(resultSB.ToString());
-                //    }
-                //}
-                //if ((passed_5min == 0) && (DateTime.UtcNow - launchTime > TimeSpan.FromMinutes(5)))
-                //    passed_5min = 1;
 
                 ProcessPendingBlockChecks();
                 GridCleanupManager.Tick();
@@ -720,7 +678,7 @@ namespace TorchPlugin
 
                     factionPlayersList.Add($"{playerName} [{hours_2w:0.00}h]");
 
-                    playerScore = (int)(power * (territory + 1) * activity);
+                    playerScore = (int)(power * (territory + 1) * activity) / 1000;
 
                     factionScore += playerScore;
                     factionPower += power;
@@ -1454,56 +1412,6 @@ namespace TorchPlugin
             return name;
         }
 
-        //public void ShowGrids()
-        //{
-        //    RemoveGpsFromAllPlayers();
-
-        //    MyGpsCollection gpsCollection = (MyGpsCollection)MyAPIGateway.Session?.GPS;
-        //    if (gpsCollection == null)
-        //        return;
-
-        //    // Проверяем: есть ли хоть один активный глобальный радар в мире
-        //    // Если ни одного нет — никому ничего не показываем
-        //    bool anyActiveRadar = IdentityRadars.Values
-        //        .Any(list => list != null && list.Any(b =>
-        //        {
-        //            if (b == null || b.Closed || b.MarkedForClose) return false;
-        //            var rb = b as IMyBeacon;
-        //            if (rb == null || !rb.IsWorking) return false;
-        //            var hud = rb.HudText ?? string.Empty;
-        //            return hud.IndexOf("arming", StringComparison.OrdinalIgnoreCase) < 0;
-        //        }));
-
-        //    if (!anyActiveRadar)
-        //        return;
-
-        //    foreach (MyPlayer player in MySession.Static.Players.GetOnlinePlayers())
-        //    {
-        //        long identityId = player.Identity.IdentityId;
-
-        //        // Собираем "свои" identity: сам игрок + его фракция
-        //        var ownIdentities = new HashSet<long> { identityId };
-        //        var faction = MySession.Static.Factions?.TryGetPlayerFaction(identityId);
-        //        if (faction != null)
-        //            foreach (var memberId in faction.Members.Keys)
-        //                ownIdentities.Add(memberId);
-
-        //        foreach (var grid in gridsDetectable)
-        //        {
-        //            // Не показываем свои и фракционные гриды
-        //            if (grid.BigOwners.Any(o => ownIdentities.Contains(o)))
-        //                continue;
-
-        //            Vector3D position = grid.PositionComp.WorldAABB.Center;
-        //            MyGps gps = CreateGps(position, grid.DisplayName, GpsDescriptionGlobalSignals);
-        //            MyGps gpsRef = gps;
-
-        //            long entity = 0L;
-        //            gpsCollection.SendAddGpsRequest(identityId, ref gpsRef, entity, false);
-        //        }
-        //    }
-        //}
-
         public void RemoveGpsFromAllPlayers()
         {
             foreach (var identity in MySession.Static.Players.GetAllIdentities())
@@ -1851,7 +1759,24 @@ namespace TorchPlugin
             MyEntities.OnEntityAdd += OnEntityAdd;
 
             _handlersAttached = true;
-            Log.Info("NoUndergroundBlocks: Handlers attached (new grids only).");
+
+            // Also scan existing static grids (not just grids added later).
+            var existing = new HashSet<IMyEntity>();
+            MyAPIGateway.Entities.GetEntities(existing, e => e is MyCubeGrid);
+            foreach (var e in existing)
+            {
+                var grid = e as MyCubeGrid;
+                if (grid == null || grid.IsPreview || grid.Closed || grid.MarkedForClose || grid.IsNpcSpawnedGrid)
+                    continue;
+
+                if (!grid.IsStatic)
+                    continue;
+
+                foreach (var slim in grid.GetBlocks())
+                    _pendingBlockChecks.Enqueue(slim);
+            }
+
+            Log.Info("NoUndergroundBlocks: Handlers attached (new + existing grids).");
         }
 
         void DetachHandlers()
