@@ -34,6 +34,9 @@ namespace TorchPlugin
             Respond("  !gm settings");
             Respond("    Show current configuration");
 
+            Respond("  !gm conv");
+            Respond("    Count conveyor blocks in the grid group you're looking at");
+
             Respond("  !gm scores update");
             Respond("    Updates factions scores");
 
