@@ -178,6 +178,14 @@ namespace TorchPlugin
                 failed = true;
                 return;
             }
+
+            var forageableTarget = CreateForageableEntitiesDataPatch.TargetMethod();
+            var forageablePatchInfo = forageableTarget == null ? null : Harmony.GetPatchInfo(forageableTarget);
+            Log.Info($"Forageable guard active: prefixes={forageablePatchInfo?.Prefixes.Count}, finalizers={forageablePatchInfo?.Finalizers.Count}");
+
+            var aiBlockTarget = AiBlockSystemCrashGuardPatch.TargetMethod();
+            var aiBlockPatchInfo = aiBlockTarget == null ? null : Harmony.GetPatchInfo(aiBlockTarget);
+            Log.Info($"AI block crash guard active: prefixes={aiBlockPatchInfo?.Prefixes.Count}");
             //ConnectorUndockDiagnostics.Install(harmony);
 #endif
 
@@ -370,7 +378,7 @@ namespace TorchPlugin
 
                 Instance?.Log.Info($"RadarWorkingChanged: grid='{func.CubeGrid?.DisplayName}' entity={func.EntityId}, " +
                     $"Enabled={func.Enabled}, Functional={func.IsFunctional}, IsWorking={func.IsWorking}, " +
-                    $"Powered={func.ResourceSink?.IsPowered}, Closed={func.Closed}, MarkedForClose={func.MarkedForClose}, " +
+                    $"Closed={func.Closed}, MarkedForClose={func.MarkedForClose}, " +
                     $"OwnerId={ownerId}, ownerChanged={ownerChanged}");
 
                 if (func.Closed || func.MarkedForClose || ownerId <= 0)
@@ -678,7 +686,7 @@ namespace TorchPlugin
 
                     factionPlayersList.Add($"{playerName} [{hours_2w:0.00}h]");
 
-                    playerScore = (int)(power * (territory + 1) * activity) / 1000;
+                    playerScore = (int)(power / 1000 * (territory + 1) * activity);
 
                     factionScore += playerScore;
                     factionPower += power;

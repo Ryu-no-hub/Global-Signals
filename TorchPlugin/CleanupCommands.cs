@@ -100,6 +100,8 @@ namespace TorchPlugin
                 Respond("    Show your grids that are marked for removal");
                 Respond("  !gm cleanup deleted");
                 Respond("    Show your grids that were deleted in the last cleanup");
+                Respond("  !gm cleanup scheduled");
+                Respond("    Show whether a cleanup is scheduled, its due time, and its rule");
                 return;
             }
 
@@ -117,6 +119,8 @@ namespace TorchPlugin
             Respond("    Delete only NPC scrap (NPC grids with <= 2 blocks and no power), right now. Without 'confirm' - dry run");
             Respond("  !gm cleanup cancel");
             Respond("    Cancel the scheduled deletion");
+            Respond("  !gm cleanup scheduled");
+            Respond("    Show whether a cleanup is scheduled, its due time, requester, and rule");
             Respond("  !gm cleanup my");
             Respond("    Show your own grids that are marked for removal");
             Respond("  !gm cleanup deleted");
@@ -243,6 +247,26 @@ namespace TorchPlugin
 
             var res = GridCleanupManager.DeleteUnsatisfied(scrap);
             Respond($"Deleted {res.GridsDeleted} NPC scrap grid(s) in {res.GroupsDeleted} group(s).");
+        }
+
+        [Command("gm cleanup scheduled", "Show the currently scheduled grid cleanup")]
+        [Permission(MyPromoteLevel.None)]
+        public void CleanupScheduled()
+        {
+            var pending = GridCleanupManager.Pending;
+            if (pending == null)
+            {
+                Respond("No cleanup is currently scheduled.");
+                return;
+            }
+
+            string requestedBy = string.IsNullOrWhiteSpace(pending.RequestedBy) ? "unknown" : pending.RequestedBy;
+            string rule = pending.Rule != null && pending.Rule.Count > 0
+                ? string.Join(", ", pending.Rule)
+                : "<empty>";
+            Respond($"Cleanup scheduled: {GridCleanupManager.DescribeDue(pending.DueUtc)}.\n" +
+                    $"Requested by: {requestedBy}.\n" +
+                    $"Rule: {GridCleanupManager.RequiredBlockLabel} ({rule}).");
         }
 
         [Command("gm cleanup cancel", "Admin: cancel the scheduled grid deletion")]

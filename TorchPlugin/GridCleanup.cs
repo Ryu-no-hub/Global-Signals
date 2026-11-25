@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -438,6 +439,15 @@ namespace TorchPlugin
                     Log?.Error(e, "GridCleanup: join notices failed");
                 }
 
+                try
+                {
+                    TickJoinWarnings(now);
+                }
+                catch (Exception e)
+                {
+                    Log?.Error(e, "GridCleanup: join warnings failed");
+                }
+
                 var pending = Pending;
 
                 if (!_startupChecked)
@@ -589,6 +599,152 @@ namespace TorchPlugin
 
             if (changed)
                 SaveLastRun(run);
+        }
+
+        // ───────────────────────── Ежедневное предупреждение после захода ─────────────────────────
+
+        /// <summary>Как часто игроку показывается сообщение о гридах под чистку (раз в сутки).</summary>
+        private static readonly TimeSpan DailyWarnInterval = TimeSpan.FromHours(24);
+
+        private const string WarnedFileName = "GridCleanupWarned.json";
+        private static Dictionary<long, DateTime> _lastWarned;
+        private static bool _lastWarnedLoaded;
+        private static string WarnedPath => Path.Combine(Plugin.Instance.StoragePath, WarnedFileName);
+
+        // identityId -> момент последнего сообщения (чтобы не чаще, чем раз в сутки). Переживает перезапуск.
+        private static Dictionary<long, DateTime> LastWarned
+        {
+            get
+            {
+                if (!_lastWarnedLoaded)
+                {
+                    _lastWarnedLoaded = true;
+                    _lastWarned = new Dictionary<long, DateTime>();
+                    try
+                    {
+                        var path = WarnedPath;
+                        if (File.Exists(path))
+                        {
+                            var dict = JsonConvert.DeserializeObject<Dictionary<long, DateTime>>(File.ReadAllText(path));
+                            if (dict != null)
+                                _lastWarned = dict;
+                        }
+                    }
+                    catch (Exception e)
+                    {
+                        Log?.Error(e, "GridCleanup: failed to load daily-warning journal");
+                    }
+                }
+                return _lastWarned;
+            }
+        }
+
+        private static void SaveLastWarned()
+        {
+            try
+            {
+                File.WriteAllText(WarnedPath, JsonConvert.SerializeObject(_lastWarned, Formatting.Indented));
+            }
+            catch (Exception e)
+            {
+                Log?.Error(e, "GridCleanup: failed to save daily-warning journal");
+            }
+        }
+
+        // Кэш «владелец -> его гриды под чистку», чтобы не сканировать мир на каждого заходящего игрока.
+        private static Dictionary<long, List<string>> _warnCache;
+        private static DateTime _warnCacheUtc = DateTime.MinValue;
+        private static readonly TimeSpan WarnCacheLifetime = TimeSpan.FromSeconds(60);
+
+        private static Dictionary<long, List<string>> GetCandidateMap(DateTime now)
+        {
+            if (_warnCache == null || now - _warnCacheUtc > WarnCacheLifetime)
+            {
+                _warnCache = BuildCandidateMap();
+                _warnCacheUtc = now;
+            }
+            return _warnCache;
+        }
+
+        private static Dictionary<long, List<string>> BuildCandidateMap()
+        {
+            var map = new Dictionary<long, List<string>>();
+            var rule = Rule.ToList();
+            if (rule.Count == 0)
+                return map;
+
+            foreach (var g in Analyze(rule).Where(g => !g.Satisfies && !g.IsNpcScrap))
+            {
+                foreach (var owner in g.Owners)
+                {
+                    List<string> list;
+                    if (!map.TryGetValue(owner, out list))
+                    {
+                        list = new List<string>();
+                        map[owner] = list;
+                    }
+                    list.AddRange(g.Grids.Select(x => $"{x.DisplayName} ({x.BlocksCount} blocks)"));
+                }
+            }
+            return map;
+        }
+
+        /// <summary>
+        /// Раз в сутки, через минуту после захода, отправляет игроку предупреждение о его гридах,
+        /// которые попадут под следующую чистку (либо сообщение, что таких гридов нет).
+        /// </summary>
+        private static void TickJoinWarnings(DateTime now)
+        {
+            if (Rule.Count == 0)
+                return;
+
+            var lastWarned = LastWarned;
+            bool changed = false;
+
+            foreach (var kv in _joinedAt)
+            {
+                long id = kv.Key;
+                if (now - kv.Value < JoinNoticeDelay)
+                    continue;
+
+                DateTime warned;
+                if (lastWarned.TryGetValue(id, out warned) && now - warned < DailyWarnInterval)
+                    continue;
+
+                var candidates = GetCandidateMap(now);
+                List<string> grids;
+                bool hasCandidates = candidates.TryGetValue(id, out grids) && grids.Count > 0;
+
+                SendChatText(id, BuildJoinWarning(hasCandidates, grids), hasCandidates ? "Red" : "White");
+
+                lastWarned[id] = now;
+                changed = true;
+            }
+
+            if (changed)
+                SaveLastWarned();
+        }
+
+        private static string BuildJoinWarning(bool hasCandidates, List<string> grids)
+        {
+            if (!hasCandidates)
+                return "You don't have grids marked for removal.";
+
+            var sb = new StringBuilder();
+            sb.AppendLine($"WARNING: your grids will be removed in the next cleanup: {string.Join(", ", grids)}.");
+
+            var pending = Pending;
+            if (pending != null)
+            {
+                var left = pending.DueUtc - DateTime.UtcNow;
+                if (left < TimeSpan.Zero)
+                    left = TimeSpan.Zero;
+                sb.AppendLine($"Hours left: {left.TotalHours.ToString("0.0", CultureInfo.InvariantCulture)}");
+            }
+
+            sb.AppendLine($"Put {RequiredBlockLabel} block to keep your grids.");
+            sb.AppendLine("Use \"!gm cleanup my\" to re-check.");
+            return sb.ToString();
         }
 
         private static void ExecuteScheduled(ScheduledDeletion p)

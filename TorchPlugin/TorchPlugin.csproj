@@ -616,9 +616,11 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="AdvancedDoorIdleOptimizationPatch.cs" />
+    <Compile Include="AiBlockSystemCrashGuardPatch.cs" />
     <Compile Include="CleanupCommands.cs" />
     <Compile Include="ConfigView.xaml.cs" />
     <Compile Include="ConnectorUndockDiagnostics.cs" />
+    <Compile Include="CreateForageableEntitiesDataPatch.cs" />
     <Compile Include="FactionScore.cs" />
     <Compile Include="FactionScoreInfo.cs" />
     <Compile Include="GridCleanup.cs" />
