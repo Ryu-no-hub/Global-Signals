@@ -1818,7 +1818,8 @@ namespace TorchPlugin
                 ig.OnIsStaticChanged += OnGridIsStaticChanged;
             }
 
-            Log.Info($"NoUndergroundBlocks: New grid {grid.DisplayName} ({grid.EntityId}), IsStatic={grid.IsStatic}");
+            if (!grid.IsPreview)
+                Log.Info($"NoUndergroundBlocks: New grid {grid.DisplayName} ({grid.EntityId}), IsStatic={grid.IsStatic}");
 
             // Не трогаем грид здесь! Только ставим в очередь — проверка будет
             // на следующем Update() в главном потоке, когда грид уже готов.
