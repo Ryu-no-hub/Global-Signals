@@ -183,7 +183,7 @@ namespace TorchPlugin
             var forageablePatchInfo = forageableTarget == null ? null : Harmony.GetPatchInfo(forageableTarget);
             Log.Info($"Forageable guard active: prefixes={forageablePatchInfo?.Prefixes.Count}, finalizers={forageablePatchInfo?.Finalizers.Count}");
 
-            var aiBlockTarget = AiBlockSystemCrashGuardPatch.TargetMethod();
+            var aiBlockTarget = AiBlockSystemCrashGuardPatch.GetTargetMethod();
             var aiBlockPatchInfo = aiBlockTarget == null ? null : Harmony.GetPatchInfo(aiBlockTarget);
             Log.Info($"AI block crash guard active: prefixes={aiBlockPatchInfo?.Prefixes.Count}");
             //ConnectorUndockDiagnostics.Install(harmony);

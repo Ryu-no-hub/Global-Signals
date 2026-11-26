@@ -20,7 +20,7 @@ namespace TorchPlugin
         private static readonly TimeSpan DiagnosticInterval = TimeSpan.FromSeconds(10);
         private static long _lastDiagnosticTicks;
 
-        public static MethodBase TargetMethod() =>
+        public static MethodBase GetTargetMethod() =>
             AccessTools.DeclaredMethod(typeof(MyAiBlockSystem), nameof(MyAiBlockSystem.DeactivateComponent));
 
         // Returning false disables only this guard if a game update changes its layout.
@@ -30,7 +30,7 @@ namespace TorchPlugin
             {
                 FieldInfo componentsField = AccessTools.Field(typeof(MyAiBlockSystem), "m_activeAiComponents");
                 FieldInfo gridField = AccessTools.Field(typeof(MyAiBlockSystem), "CubeGrid");
-                if (TargetMethod() == null
+                if (GetTargetMethod() == null
                     || componentsField == null
                     || componentsField.FieldType != typeof(Dictionary<MyAiBlockType, IMyAiBlockComponent>)
                     || gridField == null
