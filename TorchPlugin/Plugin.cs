@@ -462,6 +462,7 @@ namespace TorchPlugin
 
                     var grid = slim.CubeGrid as MyCubeGrid;
                     if (grid == null) continue;
+                    if (grid.IsPreview) continue;
                     if (grid.Closed || grid.MarkedForClose) continue;
                     if (grid.IsNpcSpawnedGrid) continue;
                     if (grid.Physics == null) continue;
@@ -1821,7 +1822,7 @@ namespace TorchPlugin
 
             // Не трогаем грид здесь! Только ставим в очередь — проверка будет
             // на следующем Update() в главном потоке, когда грид уже готов.
-            if (grid.IsStatic)
+            if (grid.IsStatic && !grid.IsPreview)
             {
                 foreach (var slim in grid.GetBlocks())
                     _pendingBlockChecks.Enqueue(slim);
@@ -1830,7 +1831,7 @@ namespace TorchPlugin
 
         void OnBlockAdded(MySlimBlock slim)
         {
-            if (slim == null) return;
+            if (slim == null || slim.CubeGrid == null || slim.CubeGrid.IsPreview) return;
             _pendingBlockChecks.Enqueue(slim);
         }
 
@@ -1838,7 +1839,7 @@ namespace TorchPlugin
         {
             if (!toStatic) return;
             if (!(grid is MyCubeGrid myGrid)) return;
-            if (myGrid.IsNpcSpawnedGrid) return;
+            if (myGrid.IsPreview || myGrid.IsNpcSpawnedGrid) return;
 
             foreach (var slim in myGrid.GetBlocks())
                 _pendingBlockChecks.Enqueue(slim);
@@ -1850,6 +1851,7 @@ namespace TorchPlugin
 
             var grid = slim.CubeGrid as MyCubeGrid;
             if (grid == null) return;
+            if (grid.IsPreview) return;
             if (grid.Closed || grid.MarkedForClose) return;
             if (grid.Physics == null) return;
             if (!grid.InScene) return;
