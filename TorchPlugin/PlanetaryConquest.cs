@@ -34,6 +34,7 @@ namespace TorchPlugin
         private bool _savePending;
         private readonly List<IMyFaction> _activations = new List<IMyFaction>();
         private Dictionary<long, Dictionary<long, string>> _captures;
+        private Dictionary<long, List<string>> _contested;
 
         internal PlanetaryConquest(Plugin plugin)
         {
@@ -89,6 +90,7 @@ namespace TorchPlugin
             _stations = null;
             _round = null;
             _captures = null;
+            _contested = null;
             _activations.Clear();
             _nextScanUtc = DateTime.MinValue;
             _savePending = false;
@@ -136,7 +138,8 @@ namespace TorchPlugin
             _nextScanUtc = now.AddSeconds(1);
             try
             {
-                _captures = ReadCaptures();
+                _captures = ReadCaptures(out var contested);
+                _contested = contested;
                 var soleFaction = _captures.Count == 1 ? _captures.Keys.Single() : 0;
                 var faction = soleFaction == 0 ? null : MySession.Static.Factions.TryGetFactionById(soleFaction);
                 var rival = _activations.FirstOrDefault(f => f.FactionId != _round.ContenderFactionId);
@@ -164,7 +167,7 @@ namespace TorchPlugin
             }
         }
 
-        private Dictionary<long, Dictionary<long, string>> ReadCaptures()
+        private Dictionary<long, Dictionary<long, string>> ReadCaptures(out Dictionary<long, List<string>> contested)
         {
             var claimedBy = new Dictionary<long, HashSet<long>>();
             var planetNames = new Dictionary<long, string>();
@@ -186,8 +189,23 @@ namespace TorchPlugin
             }
 
             var captures = new Dictionary<long, Dictionary<long, string>>();
-            foreach (var claim in claimedBy.Where(claim => claim.Value.Count == 1))
+            contested = new Dictionary<long, List<string>>();
+            foreach (var claim in claimedBy)
             {
+                if (claim.Value.Count > 1)
+                {
+                    foreach (var claimant in claim.Value)
+                    {
+                        if (!contested.TryGetValue(claimant, out var names))
+                        {
+                            names = new List<string>();
+                            contested.Add(claimant, names);
+                        }
+                        names.Add(planetNames[claim.Key]);
+                    }
+                    continue;
+                }
+
                 long factionId = claim.Value.Single();
                 if (!captures.TryGetValue(factionId, out var planets))
                 {
@@ -225,25 +243,24 @@ namespace TorchPlugin
                 output.AppendLine($"Planetary Conquest countdown ends at {deadline:yyyy-MM-dd HH:mm:ss} UTC.");
         }
 
-        internal void AppendCaptures(StringBuilder output, FactionScoreInfo faction, bool updateScore)
+        internal void AppendCaptures(StringBuilder output, FactionScoreInfo faction)
         {
-            if (_captures == null)
-                return;
-
-            var names = _captures.TryGetValue(faction.FactionId, out var planets)
-                ? planets.Values.OrderBy(name => name).Distinct().ToList()
-                : new List<string>();
-            if (updateScore)
+            var previous = faction.CapturedPlanets ?? new List<string>();
+            if (_captures != null)
             {
-                var previous = faction.CapturedPlanets ?? new List<string>();
+                var names = _captures.TryGetValue(faction.FactionId, out var planets)
+                    ? planets.Values.Distinct().OrderBy(name => name).ToList()
+                    : new List<string>();
                 foreach (var name in names.Except(previous))
                     output.AppendLine($"{name} CAPTURED!");
                 foreach (var name in previous.Except(names))
                     output.AppendLine($"{name} LOST!");
                 faction.CapturedPlanets = names;
             }
-            if (names.Count > 0)
-                output.AppendLine($"Captured planets: {string.Join(", ", names)}");
+            if (faction.CapturedPlanets?.Count > 0)
+                output.AppendLine($"Captured planets: {string.Join(", ", faction.CapturedPlanets)}");
+            if (_contested != null && _contested.TryGetValue(faction.FactionId, out var contested))
+                output.AppendLine($"Contested planets: {string.Join(", ", contested.Distinct().OrderBy(name => name))}");
         }
 
         private void Save()

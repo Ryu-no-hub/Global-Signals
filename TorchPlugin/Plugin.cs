@@ -322,7 +322,7 @@ namespace TorchPlugin
                     {
                         Log.Info("Unloading scores data into JSON");
                         SyncRecentActivityToScores();
-                        SaveScores(StoragePath);
+                        SaveScores(StoragePath, _scores);
                         DetachHandlers();
                     }
                     break;
@@ -564,15 +564,21 @@ namespace TorchPlugin
 
         public StringBuilder UpdateFactionsList(StringBuilder resultSB)
         {
+            UpdateFactionsList(_scores.Factions);
+            return resultSB;
+        }
+
+        private void UpdateFactionsList(Dictionary<long, FactionScoreInfo> scores)
+        {
             if (MySession.Static?.Factions?.Factions == null)
-                return resultSB;
+                return;
 
             // 1) Уборка: удаляем из _scores.Factions всё, что больше не существует
             //    или не проходит фильтр (NPC / технические / с основателем-CEO).
             //    Это закрывает TODO "check if faction deleted" и подчищает
             //    записи, осевшие в Scores.json до появления текущих проверок.
             var toRemove = new List<long>();
-            foreach (var kv in _scores.Factions)
+            foreach (var kv in scores)
             {
                 var fac = MySession.Static.Factions.TryGetFactionById(kv.Key);
                 if (fac == null || IsNpcFaction(fac))
@@ -581,7 +587,7 @@ namespace TorchPlugin
             foreach (var id in toRemove)
             {
                 Log.Info($"UpdateFactionsList: removing faction {id} from scores (deleted/NPC/technical)");
-                _scores.Factions.Remove(id);
+                scores.Remove(id);
             }
 
             // 2) Добавляем новые подходящие фракции
@@ -590,9 +596,9 @@ namespace TorchPlugin
                 if (IsNpcFaction(faction.Value))
                     continue;
 
-                if (!_scores.Factions.TryGetValue(faction.Key, out var f))
+                if (!scores.ContainsKey(faction.Key))
                 {
-                    f = new FactionScoreInfo
+                    var f = new FactionScoreInfo
                     {
                         FactionId = faction.Key,
                         Name = faction.Value.Name,
@@ -605,42 +611,57 @@ namespace TorchPlugin
                         CapturedPlanets = new List<string>(),
                         CreatedUtc = DateTime.UtcNow
                     };
-                    _scores.Factions.Add(faction.Key, f);
+                    scores.Add(faction.Key, f);
 
                     Log.Info($"UpdateFactionsList: added new faction '{f.Name}' [{f.Tag}] ({faction.Key})");
                 }
             }
-
-            return resultSB;
         }
 
-        public StringBuilder ScoreFactions(StringBuilder resultSB, DateTime previousScoreTimeUtc)
+        public bool TryUpdateFactionScores(StringBuilder output)
         {
             if (MySession.Static?.Factions?.Factions == null)
-                return resultSB;
-
-            int count = 0;
-            oldPlayerScores.Clear();
-
-            resultSB.AppendLine("----- Faction Scores -----");
-            Conquest.AppendStatus(resultSB);
-
-            if (previousScoreTimeUtc == DateTime.MinValue)
             {
-                resultSB.AppendLine("Previous scoring: N/A (first run)");
-            }
-            else
-            {
-                var elapsed = DateTime.UtcNow - previousScoreTimeUtc;
-                resultSB.AppendLine($"Previous scoring: {elapsed.TotalHours:0.0}h ago.");
+                output.AppendLine("Faction scores are unavailable while the world is loading.");
+                return false;
             }
 
-            var factionScoresKeys = _scores.Factions.Keys.ToList();  // Snapshot copy
+            var nextScores = new ScoreStorage
+            {
+                Factions = new Dictionary<long, FactionScoreInfo>(_scores.Factions),
+                Players = new Dictionary<long, PlayerScoreInfo>(_scores.Players)
+            };
+            var previousPlayerScores = new Dictionary<long, int>();
+            try
+            {
+                UpdateFactionsList(nextScores.Factions);
+                nextScores.LastFactionReport = ScoreFactions(nextScores, previousPlayerScores);
+                nextScores.LastScoreTimeUtc = nextScores.LastFactionReport.CompletedUtc;
+                SaveScores(StoragePath, nextScores);
+            }
+            catch (Exception ex)
+            {
+                Log.Error(ex, "Faction score update failed.");
+                output.AppendLine("Faction score update failed. The last saved report is still available.");
+                return false;
+            }
 
-            // Сюда собираем результаты по каждой фракции: (score, текст_вывода)
-            var factionOutputs = new List<KeyValuePair<int, StringBuilder>>();
+            _scores = nextScores;
+            oldPlayerScores = previousPlayerScores;
+            nextScores.LastFactionReport.AppendTo(output, showAll: false);
+            return true;
+        }
 
-            foreach (var factionId in factionScoresKeys)
+        private FactionScoreReport ScoreFactions(ScoreStorage nextScores, Dictionary<long, int> previousPlayerScores)
+        {
+            var report = new FactionScoreReport();
+            var conquestStatus = new StringBuilder();
+            Conquest.AppendStatus(conquestStatus);
+            report.ConquestStatus = conquestStatus.ToString();
+
+            var factionIds = nextScores.Factions.Keys.ToList();
+
+            foreach (var factionId in factionIds)
             {
                 List<String> factionPlayersList = new List<string>();
                 string factionPlayers;
@@ -653,13 +674,8 @@ namespace TorchPlugin
                 Log.Info($"ScoreFactions: Scoring faction {faction.Name}");
 
                 int factionScore = 0, factionPower = 0, factionActivity = 0;
-                int factionScoreDelta, factionPowerDelta, factionActivityDelta;
-                float factionTerritoryDelta;
-                double factionHours2WDelta;
-
                 float factionTerritory = 1;
                 double factionHours2W = 0;
-                string factionResultText;
 
                 foreach (var kvp_factionMember in faction.Members)
                 {
@@ -701,14 +717,14 @@ namespace TorchPlugin
                     factionTerritory += territory;
 
                     string resultText;
-                    if (_scores.Players.TryGetValue(playerId, out var pInfo))
+                    if (nextScores.Players.TryGetValue(playerId, out var pInfo))
                     {
                         scoreDelta = playerScore - pInfo.Score;
                         resultText = $"Updated score for player '{playerName}' ({status}) = {playerScore} ({(scoreDelta >= 0 ? "+" : "")}{scoreDelta}): \n - Power: {power} \n - Territory Control: {territory} \n - Activity: {activity} ({hours_2w:0.000}h)";
 
                         Log.Info(resultText);
 
-                        oldPlayerScores.Add(playerId, pInfo.Score);
+                        previousPlayerScores.Add(playerId, pInfo.Score);
                     }
                     else
                     {
@@ -717,108 +733,73 @@ namespace TorchPlugin
                         Log.Info(resultText);
                     }
 
-                    UpdatePlayerScore(playerId, playerName, playerSteamId, playerScore);
+                    UpdatePlayerScore(nextScores.Players, playerId, playerName, playerSteamId, playerScore);
                 }
                 factionPlayers = string.Join(", ", factionPlayersList);
 
-                // Локальный StringBuilder на одну фракцию — чтобы потом можно было отсортировать
-                var localSB = new StringBuilder();
-
-                if (_scores.Factions.TryGetValue(factionId, out var fInfo))
-                {
-                    factionScoreDelta = factionScore - fInfo.Score;
-                    factionPowerDelta = factionPower - fInfo.Power;
-                    factionTerritoryDelta = factionTerritory - fInfo.TerritoryControl;
-                    factionActivityDelta = factionActivity - fInfo.Activity;
-                    factionHours2WDelta = factionHours2W - fInfo.Hours2W;
-                    factionResultText = $" {fInfo.Name} [{fInfo.Tag}]: {factionScore} ({(factionScoreDelta >= 0 ? "+" : "")}{factionScoreDelta})" +
-                        $"\n - Power: {factionPower} ({(factionPowerDelta >= 0 ? "+" : "")}{factionPowerDelta})" +
-                        $"\n - Territory Control: {factionTerritory} ({(factionTerritoryDelta >= 0 ? "+" : "")}{factionTerritoryDelta})" +
-                        $"\n - Activity: {factionActivity} [{factionHours2W:0.00}h in 2 weeks]  ({(factionActivityDelta >= 0 ? "+" : "")}{factionActivityDelta} [{(factionHours2WDelta >= 0 ? "+" : "")}{factionHours2WDelta:0.00}h])" +
-                        $"\nPlayers: {factionPlayers}.";
-
-                    fInfo.Score = factionScore;
-                    fInfo.Power = factionPower;
-                    fInfo.TerritoryControl = factionTerritory;
-                    fInfo.Activity = factionActivity;
-                    fInfo.Hours2W = factionHours2W;
-                }
-                else
-                {
-                    _scores.Factions[factionId] = new FactionScoreInfo
-                    {
-                        FactionId = factionId,
-                        Name = faction.Name,
-                        Tag = faction.Tag,
-                        Score = factionScore,
-                        Power = factionPower,
-                        TerritoryControl = factionTerritory,
-                        Activity = factionActivity,
-                        Hours2W = factionHours2W,
-                        CapturedPlanets = new List<string>()
-                    };
-
-                    factionResultText = $"Faction score for NEW FACTION [{faction.Tag}]: = {factionScore}: \n - Power: {factionPower} \n - Territory Control: {factionTerritory} \n - Activity: {factionActivity} [{factionHours2W:0.00}h]";
-                }
-
+                var fInfo = nextScores.Factions[factionId].CopyForScoring();
+                int factionScoreDelta = factionScore - fInfo.Score;
+                int factionPowerDelta = factionPower - fInfo.Power;
+                float factionTerritoryDelta = factionTerritory - fInfo.TerritoryControl;
+                int factionActivityDelta = factionActivity - fInfo.Activity;
+                double factionHours2WDelta = factionHours2W - fInfo.Hours2W;
+                string factionResultText = $" {fInfo.Name} [{fInfo.Tag}]: {factionScore} ({(factionScoreDelta >= 0 ? "+" : "")}{factionScoreDelta})" +
+                    $"\n - Power: {factionPower} ({(factionPowerDelta >= 0 ? "+" : "")}{factionPowerDelta})" +
+                    $"\n - Territory Control: {factionTerritory} ({(factionTerritoryDelta >= 0 ? "+" : "")}{factionTerritoryDelta})" +
+                    $"\n - Activity: {factionActivity} [{factionHours2W:0.00}h in 2 weeks]  ({(factionActivityDelta >= 0 ? "+" : "")}{factionActivityDelta} [{(factionHours2WDelta >= 0 ? "+" : "")}{factionHours2WDelta:0.00}h])" +
+                    $"\nPlayers: {factionPlayers}.";
                 Log.Info(factionResultText);
-                localSB.AppendLine(factionResultText);
 
-                Conquest.AppendCaptures(localSB, _scores.Factions[factionId], updateScore: true);
-                localSB.AppendLine();
-
-                // Запоминаем (score, текст) для последующей сортировки
-                //factionOutputs.Add(new KeyValuePair<int, StringBuilder>(factionScore, localSB));
-
-                if (_scores.Factions.TryGetValue(factionId, out var fInfoHist))
+                fInfo.Score = factionScore;
+                fInfo.Power = factionPower;
+                fInfo.TerritoryControl = factionTerritory;
+                fInfo.Activity = factionActivity;
+                fInfo.Hours2W = factionHours2W;
+                fInfo.ScoreHistory.Add(new FactionScoreHistoryEntry
                 {
-                    fInfoHist.ScoreHistory.Add(new FactionScoreHistoryEntry
+                    TimestampUtc = DateTime.UtcNow,
+                    Score = factionScore
+                });
+                nextScores.Factions[factionId] = fInfo;
+
+                var localSB = new StringBuilder().AppendLine(factionResultText);
+                Conquest.AppendCaptures(localSB, fInfo);
+                if (factionScore != 0)
+                {
+                    report.Rows.Add(new FactionScoreReportRow
                     {
-                        TimestampUtc = DateTime.UtcNow,
-                        Score = factionScore
+                        Score = factionScore,
+                        IsActive = factionActive,
+                        Text = localSB.ToString().TrimEnd('\r', '\n')
                     });
-                }
-
-                if (factionActive)
-                {
-                    factionOutputs.Add(new KeyValuePair<int, StringBuilder>(factionScore, localSB));
-                    count++;
-                }
-                else
-                {
-                    if (debug)
-                        Log.Info($"ScoreFactions: faction '{faction.Name}' inactive >7d, hidden from output");
                 }
             }
 
-            // Вывод отсортированных по убыванию счёта фракций
-            foreach (var entry in factionOutputs.OrderByDescending(kv => kv.Key))
-                resultSB.Append(entry.Value);
-
-            if (count > 0)
-                resultSB.Append("Factions: ").Append(count);
-
-            return resultSB;
+            report.CompletedUtc = DateTime.UtcNow;
+            return report;
         }
 
         public StringBuilder ShowFactionScores(StringBuilder resultSB, bool showAll = false)
         {
+            var report = _scores.LastFactionReport;
+            if (report != null)
+                return report.AppendTo(resultSB, showAll);
+
             if (MySession.Static?.Factions?.Factions == null)
                 return resultSB;
 
-            var count = 0;
-
-            resultSB.AppendLine("----- Faction Scores -----");
-            Conquest.AppendStatus(resultSB);
-
-            // Сортируем фракции по убыванию Score
-            foreach (var fInfo in _scores.Factions.Values.OrderByDescending(f => f.Score))
+            report = new FactionScoreReport { CompletedUtc = _scores.LastScoreTimeUtc };
+            foreach (var fInfo in _scores.Factions.Values)
             {
-                if (!showAll && !IsFactionActiveInLastWeek(fInfo.FactionId))
+                if (fInfo.Score == 0)
+                    continue;
+
+                var faction = MySession.Static.Factions.TryGetFactionById(fInfo.FactionId);
+                bool factionActive = IsFactionActiveInLastWeek(faction);
+                if (!showAll && !factionActive)
                     continue;
 
                 string factionPlayers = "";
-                var faction = MySession.Static.Factions.TryGetFactionById(fInfo.FactionId);
                 if (faction != null)
                 {
                     var factionPlayersList = new List<string>();
@@ -842,28 +823,34 @@ namespace TorchPlugin
                     factionPlayers = string.Join(", ", factionPlayersList);
                 }
 
-                resultSB.AppendLine($" {fInfo.Name} [{fInfo.Tag}]: {fInfo.Score}" +
-            $"\n - Power: {fInfo.Power}" +
-            $"\n - Territory Control: {fInfo.TerritoryControl}" +
-            $"\n - Activity: {fInfo.Activity} [{fInfo.Hours2W:0.00}h]" +
-            $"\nPlayers: {factionPlayers}");
-                Conquest.AppendCaptures(resultSB, fInfo, updateScore: false);
-                resultSB.AppendLine();
+                var row = new StringBuilder();
+                row.AppendLine($" {fInfo.Name} [{fInfo.Tag}]: {fInfo.Score}" +
+                    $"\n - Power: {fInfo.Power}" +
+                    $"\n - Territory Control: {fInfo.TerritoryControl}" +
+                    $"\n - Activity: {fInfo.Activity} [{fInfo.Hours2W:0.00}h in 2 weeks]" +
+                    $"\nPlayers: {factionPlayers}");
+                if (fInfo.CapturedPlanets?.Count > 0)
+                    row.AppendLine($"Captured planets: {string.Join(", ", fInfo.CapturedPlanets)}");
+                row.Append("Changes since the previous update are unavailable.");
 
-                count++;
+                report.Rows.Add(new FactionScoreReportRow
+                {
+                    Score = fInfo.Score,
+                    IsActive = factionActive,
+                    Text = row.ToString()
+                });
             }
-            if (count > 0)
-                resultSB.Append("Factions: ").Append(count);
 
-            if (debug) Log.Info(resultSB.ToString());
-
-            return resultSB;
+            return report.AppendTo(resultSB, showAll);
         }
 
 
-        void UpdatePlayerScore(long identityId, string name, ulong steamId, int newScore)
+        private static void UpdatePlayerScore(Dictionary<long, PlayerScoreInfo> players, long identityId,
+            string name, ulong steamId, int newScore)
         {
-            if (!_scores.Players.TryGetValue(identityId, out var p))
+            if (players.TryGetValue(identityId, out var p))
+                p = p.CopyForScoring();
+            else
             {
                 p = new PlayerScoreInfo
                 {
@@ -873,12 +860,12 @@ namespace TorchPlugin
                     Score = 0,
                     JoinedUtc = DateTime.UtcNow
                 };
-                _scores.Players[identityId] = p;
             }
 
             p.Score = newScore;
             p.PlayerName = name; // refresh
             p.SteamId = steamId;
+            players[identityId] = p;
         }
 
         void LoadScores(string instancePath)
@@ -919,13 +906,18 @@ namespace TorchPlugin
                 info.ActivityHours2Weeks = recentHours; // актуальное значение на момент сохранения
             }
         }
-        public void SaveScores() => SaveScores(StoragePath);   // <-- добавлено
+        public void SaveScores() => SaveScores(StoragePath, _scores);
 
-        void SaveScores(string instancePath)
+        private static void SaveScores(string instancePath, ScoreStorage scores)
         {
             var path = Path.Combine(instancePath, "Scores.json");
-            var json = JsonConvert.SerializeObject(_scores, Formatting.Indented);
-            File.WriteAllText(path, json);
+            var temporary = path + ".tmp";
+            var json = JsonConvert.SerializeObject(scores, Formatting.Indented);
+            File.WriteAllText(temporary, json);
+            if (File.Exists(path))
+                File.Replace(temporary, path, null);
+            else
+                File.Move(temporary, path);
         }
 
 
@@ -1983,13 +1975,6 @@ namespace TorchPlugin
             return false;
         }
 
-        private bool IsFactionActiveInLastWeek(long factionId)
-        {
-            var faction = MySession.Static?.Factions?.TryGetFactionById(factionId);
-            if (faction == null)
-                return false;
-            return IsFactionActiveInLastWeek(faction);
-        }
     }
 }
 
@@ -2008,4 +1993,7 @@ public class ScoreStorage
 
     [JsonProperty]
     public DateTime LastScoreTimeUtc { get; set; } = DateTime.MinValue;   // <-- добавлено
+
+    [JsonProperty]
+    public FactionScoreReport LastFactionReport { get; set; }
 }

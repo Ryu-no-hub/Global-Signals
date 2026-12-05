@@ -14,4 +14,6 @@ public class PlayerScoreInfo
     public List<ActivityRecord> RecentActivityRecords { get; set; } = new List<ActivityRecord>();
     public DateTime LastActivityUpdateUtc { get; set; }
     public DateTime JoinedUtc { get; set; }
+
+    internal PlayerScoreInfo CopyForScoring() => (PlayerScoreInfo)MemberwiseClone();
 }

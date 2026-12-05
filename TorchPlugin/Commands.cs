@@ -143,15 +143,11 @@ namespace TorchPlugin
                 return;
             }
 
-            var previousScoreTime = Plugin._scores.LastScoreTimeUtc;
-            Plugin._scores.LastScoreTimeUtc = DateTime.UtcNow;
-
-            resultSB.Clear();
-            resultSB = Plugin.UpdateFactionsList(resultSB);
-            resultSB = Plugin.ScoreFactions(resultSB, previousScoreTime);
-            MyVisualScriptLogicProvider.SendChatMessage(resultSB.ToString());
-
-            Plugin.SaveScores();
+            var report = new StringBuilder();
+            if (Plugin.TryUpdateFactionScores(report))
+                MyVisualScriptLogicProvider.SendChatMessage(report.ToString());
+            else
+                Respond(report.ToString());
         }
 
         [Command("gm scores show", "Displays factions scores. Use 'all' to include inactive.")]
@@ -173,9 +169,8 @@ namespace TorchPlugin
                 }
             }
 
-            resultSB.Clear();
-            resultSB = Plugin.ShowFactionScores(resultSB, showAll);
-            Respond(resultSB.ToString());
+            var report = Plugin.ShowFactionScores(new StringBuilder(), showAll);
+            Respond(report.ToString());
         }
 
         [Command("gm scores enlistfactions", "Update factions list")]
