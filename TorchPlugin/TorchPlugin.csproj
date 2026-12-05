@@ -624,6 +624,7 @@
     <Compile Include="FactionScore.cs" />
     <Compile Include="FactionScoreInfo.cs" />
     <Compile Include="GridCleanup.cs" />
+    <Compile Include="PlanetaryConquest.cs" />
     <Compile Include="PlayerScoreInfo.cs" />
     <Compile Include="Plugin.cs" />
     <Compile Include="PluginConfig.cs" />

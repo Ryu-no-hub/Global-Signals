@@ -93,6 +93,7 @@ namespace TorchPlugin
         public DateTime launchTime = DateTime.Now;
         //public Dictionary<long, TorchPlayerInfo> Scores = new Dictionary<long, TorchPlayerInfo>();
         public ScoreStorage _scores = new ScoreStorage();
+        internal PlanetaryConquest Conquest { get; private set; }
         private static Dictionary<long, int> oldPlayerScores = new Dictionary<long, int>();
 
         private static readonly Dictionary<MyDefinitionId, double> WeaponDps = new Dictionary<MyDefinitionId, double>(MyDefinitionId.Comparer);
@@ -190,6 +191,7 @@ namespace TorchPlugin
 #endif
 
             sessionManager = torch.Managers.GetManager<TorchSessionManager>();
+            Conquest = new PlanetaryConquest(this);
             sessionManager.SessionStateChanged += SessionStateChanged;
 
             initialized = true;
@@ -305,7 +307,7 @@ namespace TorchPlugin
                 case TorchSessionState.Loaded:
                     Log.Debug("Loaded");
                     _serverStartTime = DateTime.Now;
-                    FactionScoreManager.CalculateCapturablePlanetValues();
+                    Conquest.Start(MySession.Static, Tick);
                     InitIdentityRadars();
                     _gridFirstSeen.Clear();
                     _gridLastPos.Clear();
@@ -315,6 +317,7 @@ namespace TorchPlugin
 
                 case TorchSessionState.Unloading:
                     Log.Debug("Unloading");
+                    Conquest.Stop();
                     if (initialized)
                     {
                         Log.Info("Unloading scores data into JSON");
@@ -412,6 +415,7 @@ namespace TorchPlugin
             {
                 Log.Debug("Disposing");
 
+                Conquest.Stop();
                 sessionManager.SessionStateChanged -= SessionStateChanged;
                 sessionManager = null;
 
@@ -498,6 +502,7 @@ namespace TorchPlugin
 
                 FactionScoreManager.TickActivity();
                 FactionScoreManager.TickMovement();
+                Conquest.Update(Tick);
 
                 ProcessPendingBlockChecks();
                 GridCleanupManager.Tick();
@@ -616,9 +621,9 @@ namespace TorchPlugin
 
             int count = 0;
             oldPlayerScores.Clear();
-            FactionScoreManager.factionPlanetCoveredFraction.Clear();
 
             resultSB.AppendLine("----- Faction Scores -----");
+            Conquest.AppendStatus(resultSB);
 
             if (previousScoreTimeUtc == DateTime.MinValue)
             {
@@ -759,8 +764,7 @@ namespace TorchPlugin
                 Log.Info(factionResultText);
                 localSB.AppendLine(factionResultText);
 
-                // CapturedResults дописывает свои строки в локальный буфер
-                localSB = FactionScoreManager.CapturedResults(factionId, localSB);
+                Conquest.AppendCaptures(localSB, _scores.Factions[factionId], updateScore: true);
                 localSB.AppendLine();
 
                 // Запоминаем (score, текст) для последующей сортировки
@@ -805,6 +809,7 @@ namespace TorchPlugin
             var count = 0;
 
             resultSB.AppendLine("----- Faction Scores -----");
+            Conquest.AppendStatus(resultSB);
 
             // Сортируем фракции по убыванию Score
             foreach (var fInfo in _scores.Factions.Values.OrderByDescending(f => f.Score))
@@ -841,7 +846,9 @@ namespace TorchPlugin
             $"\n - Power: {fInfo.Power}" +
             $"\n - Territory Control: {fInfo.TerritoryControl}" +
             $"\n - Activity: {fInfo.Activity} [{fInfo.Hours2W:0.00}h]" +
-            $"\nPlayers: {factionPlayers}\n");
+            $"\nPlayers: {factionPlayers}");
+                Conquest.AppendCaptures(resultSB, fInfo, updateScore: false);
+                resultSB.AppendLine();
 
                 count++;
             }
@@ -1273,7 +1280,7 @@ namespace TorchPlugin
             }
         }
 
-        private static IMyFaction ResolveFaction(long identityId)
+        internal static IMyFaction ResolveFaction(long identityId)
         {
             if (identityId == 0)
                 return null;

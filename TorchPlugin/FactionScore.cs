@@ -31,8 +31,6 @@ namespace TorchPlugin
 
         private static List<string> uncapturablePlanets = new List<string> { "Overvent", "Pertam" };
         private static Dictionary<MyPlanet, List<KeyValuePair<Vector3D, bool>>> planetPoints = new Dictionary<MyPlanet, List<KeyValuePair<Vector3D, bool>>>();
-        static double capturableValueTotal = 0;
-        static Dictionary<MyPlanet, double> capturablePlanetValues = new Dictionary<MyPlanet, double>();
         //static readonly MyDefinitionId MastBeaconDefId = new MyDefinitionId(typeof(MyObjectBuilder_Beacon), "LG_Ship_Mast_3");
         static readonly Dictionary<long, IMyEntity> _lastControlled = new Dictionary<long, IMyEntity>();
         static readonly Dictionary<long, DateTime> _movementIgnoreUntil = new Dictionary<long, DateTime>();
@@ -55,9 +53,6 @@ namespace TorchPlugin
         private static readonly HashSet<long> afklist = new HashSet<long>();
         static readonly HashSet<long> _onlinePlayers = new HashSet<long>();
         static readonly Dictionary<long, DateTime> _playerJoined = new Dictionary<long, DateTime>();
-
-        const float CaptureThreshold = 0.8f;
-        public static Dictionary<long, Dictionary<long, double>> factionPlanetCoveredFraction = new Dictionary<long, Dictionary<long, double>>();
 
         public static IPluginLogger Log { get; private set; }
         public class ActivityRecord
@@ -553,27 +548,6 @@ namespace TorchPlugin
                     Log.Info($"CalculatePlayerTerritoryControl: player '{playerName}' controls {Math.Round(coveragePlanetFraction * 100, 2)}% of planet '{planet.StorageName}' territory.\n Control Score: {coveredPlanetScore}");
                 }
 
-                // Capture mechanics sum
-                var faction = MyAPIGateway.Session.Factions.TryGetPlayerFaction(identityId);
-                if (faction != null)
-                {
-                    long factionId = faction.FactionId;
-
-                    string planetName = GetBasePlanetName(planet);
-
-                    if (!factionPlanetCoveredFraction.TryGetValue(factionId, out var factionPlanetsCoverage))
-                    {
-                        factionPlanetsCoverage = new Dictionary<long, double>();
-                        factionPlanetCoveredFraction[factionId] = factionPlanetsCoverage;
-                    }
-
-                    if (!factionPlanetsCoverage.TryGetValue(planet.EntityId, out var planetCoverage))
-                        factionPlanetsCoverage[planet.EntityId] = coveragePlanetFraction;
-                    else
-                        factionPlanetsCoverage[planet.EntityId] = planetCoverage + coveragePlanetFraction;
-
-                }
-                /////////
             }
 
             //if (capturableVolume <= 0)
@@ -585,106 +559,6 @@ namespace TorchPlugin
             return (float)coveredScore;
         }
 
-
-        public static StringBuilder CapturedResults(long factionId, StringBuilder resultSB)
-        {
-            IMyFaction faction = MySession.Static.Factions.TryGetFactionById(factionId);
-            if (faction == null)
-            {
-                resultSB.AppendLine($"No faction for factionId '{factionId}'");
-                return resultSB;
-            }
-
-            var storage = Plugin.Instance?._scores;
-            if (storage == null)
-            {
-                resultSB.AppendLine("storage == null");
-                return resultSB;
-            }
-
-            if (!factionPlanetCoveredFraction.TryGetValue(factionId, out var factionPlanetsCoverage))
-            {
-                factionPlanetsCoverage = new Dictionary<long, double>();
-                factionPlanetCoveredFraction[factionId] = factionPlanetsCoverage;
-            }
-            string caprutedPlanets = "";
-            double capturedVolume = 0.0;
-
-            foreach (var kv in planetPoints)
-            {
-                var planet = kv.Key;
-                string planetName = GetBasePlanetName(planet);
-
-                if (!storage.Factions.TryGetValue(factionId, out FactionScoreInfo factionScoreInfo))
-                {
-                    factionScoreInfo = new FactionScoreInfo
-                    {
-                        FactionId = factionId,
-                        Name = faction.Name,
-                        Tag = faction.Tag,
-                        Score = 0,
-                        Power = 0,
-                        TerritoryControl = 0f,
-                        Activity = 0,
-                        Hours2W = 0f,
-                        CapturedPlanets = new List<string>(),
-                        CreatedUtc = DateTime.UtcNow
-                    };
-                    storage.Factions[factionId] = factionScoreInfo;
-                }
-
-                string coverage = "";
-                bool capturedNow = false;
-                if (!factionPlanetsCoverage.TryGetValue(planet.EntityId, out var coveragePlanetFraction))
-                {
-                    coveragePlanetFraction = 0.0;
-                    //Log.Info($"CapturedResults: faction '{faction.Name}' has no coverage entry for planet '{planetName}', treating as 0.");
-                }
-                else
-                {
-                    capturedNow = coveragePlanetFraction >= CaptureThreshold;
-                    coverage = capturedNow ? "Capture" : "Control";
-                    coverage += $" coverage of '{planetName}' = {coveragePlanetFraction * 100:F1}%";
-                    //Log.Info($"CapturedResults: faction '{faction.Name}' coverage for planet '{planetName}' = {coveragePlanetFraction}");
-                }
-
-                
-
-                if (capturedNow)
-                {
-                    if(string.IsNullOrEmpty(caprutedPlanets))
-                        caprutedPlanets = planetName;
-                    else
-                        caprutedPlanets += ", " + planetName;
-
-                    if (!factionScoreInfo.CapturedPlanets.Contains(planetName))
-                    {
-                        factionScoreInfo.CapturedPlanets.Add(planetName);
-                        resultSB.AppendLine($"{planetName} CAPTURED! Coverage: {coveragePlanetFraction * 100:F1}% / 80%");
-                    }
-
-                    if (Plugin.debug) Log.Info($"CapturedResults: {planetName} CAPTURED by '{faction.Tag}', coveragePlanetFraction: {coveragePlanetFraction}");
-
-                    capturedVolume += capturablePlanetValues[planet];
-                }
-                else
-                {
-                    if (factionScoreInfo.CapturedPlanets.Contains(planetName))
-                    {
-                        // Drop capture if control falls below threshold
-                        factionScoreInfo.CapturedPlanets.Remove(planetName);
-                        if (Plugin.debug) Log.Info($"CapturedResults: {planetName} capture LOST for '{faction.Tag}', coveragePlanetFraction: {coveragePlanetFraction}");
-                        resultSB.AppendLine($"{planetName} LOST! Coverage: {coveragePlanetFraction * 100:F1}% / 80%");
-                    }
-                    else if (!string.IsNullOrEmpty(coverage))
-                        resultSB.AppendLine(coverage);
-                }
-            }
-
-            if(!string.IsNullOrEmpty(caprutedPlanets))
-                resultSB.AppendLine($"Captured planets: {caprutedPlanets}. \nCaptured system fraction: {capturedVolume/capturableValueTotal * 100:F2}% ");
-            return resultSB;
-        }
 
         private static void InitPlanetPoints()
         {
@@ -880,40 +754,6 @@ namespace TorchPlugin
         //        Log.Info($"CapturedResults: capturableVolume %%% of '{GetBasePlanetName(kvp.Key)}': {kvp.Value / capturableVolumeTotal * 100:F2}% ");
         //    }
         //}
-
-
-        public static void CalculateCapturablePlanetValues()
-        {
-            if (capturableValueTotal > 0)
-                return;
-
-            foreach (var planet in MyPlanets.GetPlanets())
-            {
-                if (uncapturablePlanets.Contains(GetBasePlanetName(planet)))
-                    continue;
-
-                // same inner/outer radii as used for point generation
-                double innerR = planet.AverageRadius;
-                double outerR = planet.MaximumRadius * Math.Pow((planet.Generator.SurfaceGravity / 0.05), 1.0 / 7.0); // gravity height
-
-                double innerR3 = Math.Pow(innerR, 3);
-                double outerR3 = Math.Pow(outerR, 3);
-
-                // volume of spherical shell: 4/3 π (R^3 - r^3)
-                double shellVolume = (4.0 / 3.0) * Math.PI * (outerR3 - innerR3);
-                double smoothedVolume = Math.Pow(shellVolume, 0.5) + 10000000;
-
-                capturablePlanetValues[planet] = smoothedVolume;
-                capturableValueTotal += smoothedVolume;
-
-                Log.Info($"CapturedResults: '{GetBasePlanetName(planet)}': innerR = {innerR}, outerR = {outerR:F0}, smoothedVolume: {capturablePlanetValues[planet]:F2}");
-            }
-
-            foreach (var kvp in capturablePlanetValues)
-            {
-                Log.Info($"CapturedResults: capturableVolume %%% of '{GetBasePlanetName(kvp.Key)}': {kvp.Value / capturableValueTotal * 100:F2}% ");
-            }
-        }
 
 
         public static int CalculatePlayerActivity(long playerId, out double hours_2w)
@@ -1246,7 +1086,7 @@ namespace TorchPlugin
             return false;
         }
 
-        static string GetBasePlanetName(MyPlanet planet)
+        internal static string GetBasePlanetName(MyPlanet planet)
         {
             var storageName = planet.StorageName ?? string.Empty;
 
