@@ -20,7 +20,8 @@ namespace TorchPlugin
     {
         private const string BeaconSubtype = "LG_Ship_Mast_3";
         private const string RadarNamespace = "TerritoryBeaconBlock.";
-        private const string ChatAuthor = "Planetary Conquest";
+        //private const string ChatAuthor = "Planetary Conquest";
+        private const string ChatAuthor = "";
         private readonly Plugin _plugin;
         private readonly Harmony _harmony = new Harmony("GlobalMechanics.PlanetaryConquest");
         private MethodInfo _activationMethod;
