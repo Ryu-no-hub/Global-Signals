@@ -31,8 +31,8 @@ namespace TorchPlugin
         private void RespondWithHelp()
         {
             Respond("Global Mechanics commands:");
-            Respond("  !gm settings");
-            Respond("    Show current configuration");
+            //Respond("  !gm settings");
+            //Respond("    Show current configuration");
 
             Respond("  !gm discord");
             Respond("    Open the Discord invite in the Steam overlay");
@@ -40,8 +40,8 @@ namespace TorchPlugin
             Respond("  !gm conv");
             Respond("    Count conveyor blocks in the grid group you're looking at");
 
-            Respond("  !gm scores update");
-            Respond("    Updates factions scores");
+            //Respond("  !gm scores update");
+            //Respond("    Updates factions scores");
 
             Respond("  !gm scores show [all]");
             Respond("    Show factions scores (add 'all' to include inactive)");
@@ -55,11 +55,11 @@ namespace TorchPlugin
             Respond("  !gm scores delpoints");
             Respond("    Remove covered planet points (Earthlike)");
 
-            Respond("  !gm gs enable");
-            Respond("    Enables global signals in space");
+            //Respond("  !gm gs enable");
+            //Respond("    Enables global signals in space");
 
-            Respond("  !gm gs disable");
-            Respond("    Disables global signals in space");
+            //Respond("  !gm gs disable");
+            //Respond("    Disables global signals in space");
 
             //Respond("  !gm gs findgrids");
             //Respond("    Finds detectable grids");
@@ -130,7 +130,7 @@ namespace TorchPlugin
         }
 
         [Command("gm settings", "Show current configuration")]
-        [Permission(MyPromoteLevel.None)]
+        [Permission(MyPromoteLevel.Admin)]
         public void Info()
         {
             RespondWithInfo();
