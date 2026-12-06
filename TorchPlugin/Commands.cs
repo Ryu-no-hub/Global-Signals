@@ -34,6 +34,9 @@ namespace TorchPlugin
             Respond("  !gm settings");
             Respond("    Show current configuration");
 
+            Respond("  !gm discord");
+            Respond("    Open the Discord invite in the Steam overlay");
+
             Respond("  !gm conv");
             Respond("    Count conveyor blocks in the grid group you're looking at");
 
@@ -131,6 +134,23 @@ namespace TorchPlugin
         public void Info()
         {
             RespondWithInfo();
+        }
+
+        [Command("gm discord", "Open the Discord invite in the Steam overlay")]
+        [Permission(MyPromoteLevel.None)]
+        public void OpenDiscord()
+        {
+            long playerId = Context?.Player?.IdentityId ?? 0;
+            if (playerId == 0)
+            {
+                Respond("Run !gm discord in game to open the invite.");
+                return;
+            }
+
+            const string invite = "https://discord.gg/GBaTPxcCjp";
+            // Use the Steam link filter for external URLs, as the vote command does.
+            string overlayUrl = "https://steamcommunity.com/linkfilter/?url=" + Uri.EscapeDataString(invite);
+            MyVisualScriptLogicProvider.OpenSteamOverlay(overlayUrl, playerId);
         }
 
         [Command("gm scores update", "Updates factions scores")]
