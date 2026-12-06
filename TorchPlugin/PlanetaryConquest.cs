@@ -20,7 +20,6 @@ namespace TorchPlugin
     {
         private const string BeaconSubtype = "LG_Ship_Mast_3";
         private const string RadarNamespace = "TerritoryBeaconBlock.";
-        //private const string ChatAuthor = "Planetary Conquest";
         private const string ChatAuthor = "";
         private readonly Plugin _plugin;
         private readonly Harmony _harmony = new Harmony("GlobalMechanics.PlanetaryConquest");
@@ -238,9 +237,9 @@ namespace TorchPlugin
         internal void AppendStatus(StringBuilder output)
         {
             if (_round?.Winner != null)
-                output.AppendLine($"Planetary Conquest winner: {_round.Winner}");
+                output.AppendLine($"Game winner: {_round.Winner}");
             else if (_captures != null && _round.DeadlineUtc is DateTime deadline)
-                output.AppendLine($"Planetary Conquest countdown ends at {deadline:yyyy-MM-dd HH:mm:ss} UTC.");
+                output.AppendLine($"Game countdown ends at {deadline:yyyy-MM-dd HH:mm:ss} UTC.");
         }
 
         internal void AppendCaptures(StringBuilder output, FactionScoreInfo faction)

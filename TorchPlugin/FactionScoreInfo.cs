@@ -44,8 +44,6 @@ public sealed class FactionScoreReport
         output.AppendLine("----- Faction Scores -----");
         if (CompletedUtc != DateTime.MinValue)
             output.AppendLine($"Last scored: {CompletedUtc:yyyy-MM-dd HH:mm:ss} UTC.");
-        if (!string.IsNullOrEmpty(ConquestStatus))
-            output.Append(ConquestStatus);
 
         int count = 0;
         foreach (var row in Rows.Where(row => row.Score != 0 && (showAll || row.IsActive))
@@ -56,7 +54,17 @@ public sealed class FactionScoreReport
             count++;
         }
 
-        return output.Append("Factions: ").Append(count);
+        output.Append("Factions: ").Append(count);
+        if (!string.IsNullOrWhiteSpace(ConquestStatus))
+        {
+            const string legacyPrefix = "Planetary Conquest ";
+            var status = ConquestStatus.TrimEnd('\r', '\n');
+            if (status.StartsWith(legacyPrefix, StringComparison.Ordinal))
+                status = "Game " + status.Substring(legacyPrefix.Length);
+            output.AppendLine().Append(status);
+        }
+
+        return output;
     }
 }
 
