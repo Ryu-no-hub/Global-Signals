@@ -237,7 +237,7 @@ namespace TorchPlugin
         internal void AppendStatus(StringBuilder output)
         {
             if (_round?.Winner != null)
-                output.AppendLine($"Game winner: {_round.Winner}");
+                output.AppendLine($"Game winner: {_round.Winner}!");
             else if (_captures != null && _round.DeadlineUtc is DateTime deadline)
                 output.AppendLine($"Game countdown ends at {deadline:yyyy-MM-dd HH:mm:ss} UTC.");
         }
