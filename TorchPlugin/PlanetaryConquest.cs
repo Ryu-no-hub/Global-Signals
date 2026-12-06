@@ -143,7 +143,8 @@ namespace TorchPlugin
                 var faction = soleFaction == 0 ? null : MySession.Static.Factions.TryGetFactionById(soleFaction);
                 var rival = _activations.FirstOrDefault(f => f.FactionId != _round.ContenderFactionId);
                 _savePending |= _round.Evaluate(now, soleFaction, faction == null ? null : Label(faction),
-                    soleFaction == 0 ? null : _captures[soleFaction], rival == null ? null : Label(rival));
+                    soleFaction == 0 ? null : _captures[soleFaction], rival == null ? null : Label(rival),
+                    hasContestedPlanet: contested.Count > 0);
                 _activations.Clear();
                 if (_savePending)
                     Save();
@@ -239,6 +240,9 @@ namespace TorchPlugin
             if (_round?.Winner != null)
                 return $"Game winner: {_round.Winner}!";
 
+            if (_contested?.Count > 0)
+                return "Game countdown blocked while any planet is contested.";
+
             if (_captures != null && _round?.DeadlineUtc is DateTime deadline)
             {
                 var contender = MySession.Static.Factions.TryGetFactionById(_round.ContenderFactionId);
@@ -299,25 +303,31 @@ namespace TorchPlugin
             : CapturedSinceUtc.Values.Min() + HoldDuration;
 
         internal bool Evaluate(DateTime now, long soleFaction, string factionLabel,
-            Dictionary<long, string> capturedPlanets, string rivalActivation)
+            Dictionary<long, string> capturedPlanets, string rivalActivation, bool hasContestedPlanet)
         {
             if (Winner != null)
                 return false;
 
+            bool canCountDown = soleFaction != 0 && !hasContestedPlanet;
             bool changed = false;
-            if (ContenderFactionId != 0 && (rivalActivation != null || ContenderFactionId != soleFaction ||
+            if (ContenderFactionId != 0 && (!canCountDown || rivalActivation != null || ContenderFactionId != soleFaction ||
                 !CapturedSinceUtc.Keys.Any(capturedPlanets.ContainsKey)))
             {
-                var reason = rivalActivation != null
-                    ? $"{rivalActivation} successfully activated a Planetary Control Beacon."
-                    : "The contender no longer meets the planet capture requirements.";
+                string reason;
+                if (rivalActivation != null)
+                    reason = $"{rivalActivation} successfully activated a Planetary Control Beacon.";
+                else if (hasContestedPlanet)
+                    reason = "A planet is contested.";
+                else
+                    reason = "The contender no longer meets the planet capture requirements.";
+
                 PendingAnnouncements.Add($"The victory countdown ended. {reason}");
                 ContenderFactionId = 0;
                 CapturedSinceUtc.Clear();
                 changed = true;
             }
 
-            if (soleFaction == 0)
+            if (!canCountDown)
                 return changed;
 
             ContenderFactionId = soleFaction;

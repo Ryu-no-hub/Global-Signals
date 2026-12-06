@@ -80,7 +80,7 @@ public sealed class FactionScoreReport
     {
         var hoursLeft = Math.Max(0, (deadlineUtc - scoredAtUtc).TotalHours);
         var countdown = $"Game countdown ends in {hoursLeft:0.0} hours.";
-        return projectedWinner == null ? countdown : $"{countdown} {projectedWinner} will win if they remain the sole faction with a captured planet.";
+        return projectedWinner == null ? countdown : $"{countdown} {projectedWinner} will win if they remain the sole faction with a captured planet and no planet becomes contested.";
     }
 }
 
