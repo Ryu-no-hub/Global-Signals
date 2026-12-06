@@ -655,9 +655,6 @@ namespace TorchPlugin
         private FactionScoreReport ScoreFactions(ScoreStorage nextScores, Dictionary<long, int> previousPlayerScores)
         {
             var report = new FactionScoreReport();
-            var conquestStatus = new StringBuilder();
-            Conquest.AppendStatus(conquestStatus);
-            report.ConquestStatus = conquestStatus.ToString();
 
             var factionIds = nextScores.Factions.Keys.ToList();
 
@@ -776,6 +773,7 @@ namespace TorchPlugin
             }
 
             report.CompletedUtc = DateTime.UtcNow;
+            report.ConquestStatus = Conquest.GetStatus(report.CompletedUtc);
             return report;
         }
 

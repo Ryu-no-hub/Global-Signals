@@ -234,12 +234,19 @@ namespace TorchPlugin
             return planet != null && faction != null;
         }
 
-        internal void AppendStatus(StringBuilder output)
+        internal string GetStatus(DateTime scoredAtUtc)
         {
             if (_round?.Winner != null)
-                output.AppendLine($"Game winner: {_round.Winner}!");
-            else if (_captures != null && _round.DeadlineUtc is DateTime deadline)
-                output.AppendLine($"Game countdown ends at {deadline:yyyy-MM-dd HH:mm:ss} UTC.");
+                return $"Game winner: {_round.Winner}!";
+
+            if (_captures != null && _round?.DeadlineUtc is DateTime deadline)
+            {
+                var contender = MySession.Static.Factions.TryGetFactionById(_round.ContenderFactionId);
+                if (contender != null)
+                    return FactionScoreReport.FormatCountdown(deadline, scoredAtUtc, Label(contender));
+            }
+
+            return null;
         }
 
         internal void AppendCaptures(StringBuilder output, FactionScoreInfo faction)

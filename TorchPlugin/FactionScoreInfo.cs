@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Text;
 
@@ -61,10 +62,25 @@ public sealed class FactionScoreReport
             var status = ConquestStatus.TrimEnd('\r', '\n');
             if (status.StartsWith(legacyPrefix, StringComparison.Ordinal))
                 status = "Game " + status.Substring(legacyPrefix.Length);
+
+            const string legacyCountdown = "Game countdown ends at ";
+            if (CompletedUtc != DateTime.MinValue && status.StartsWith(legacyCountdown, StringComparison.Ordinal) &&
+                DateTime.TryParseExact(status.Substring(legacyCountdown.Length), "yyyy-MM-dd HH:mm:ss 'UTC.'",
+                    CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
+                    out var deadline))
+                status = FormatCountdown(deadline, CompletedUtc);
+
             output.AppendLine().Append(status);
         }
 
         return output;
+    }
+
+    internal static string FormatCountdown(DateTime deadlineUtc, DateTime scoredAtUtc, string projectedWinner = null)
+    {
+        var hoursLeft = Math.Max(0, (deadlineUtc - scoredAtUtc).TotalHours);
+        var countdown = $"Game countdown ends in {hoursLeft:0.0} hours.";
+        return projectedWinner == null ? countdown : $"{countdown} Projected winner: {projectedWinner}.";
     }
 }
 
