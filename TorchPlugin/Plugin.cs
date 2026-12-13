@@ -308,6 +308,7 @@ namespace TorchPlugin
                     Log.Debug("Loaded");
                     _serverStartTime = DateTime.Now;
                     Conquest.Start(MySession.Static, Tick);
+                    OfflineDlcCache.Start(StoragePath, Log);
                     InitIdentityRadars();
                     _gridFirstSeen.Clear();
                     _gridLastPos.Clear();
@@ -317,6 +318,7 @@ namespace TorchPlugin
 
                 case TorchSessionState.Unloading:
                     Log.Debug("Unloading");
+                    OfflineDlcCache.Stop();
                     Conquest.Stop();
                     if (initialized)
                     {
@@ -415,6 +417,7 @@ namespace TorchPlugin
             {
                 Log.Debug("Disposing");
 
+                OfflineDlcCache.Stop();
                 Conquest.Stop();
                 sessionManager.SessionStateChanged -= SessionStateChanged;
                 sessionManager = null;
@@ -434,6 +437,7 @@ namespace TorchPlugin
 
             try
             {
+                if (Tick % 300 == 0) OfflineDlcCache.Flush();
                 CustomUpdate();
                 Tick++;
             }
