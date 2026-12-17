@@ -11,7 +11,9 @@ using Sandbox.Game.Entities.Blocks;
 using Sandbox.Game.SessionComponents;
 using Sandbox.Game.World;
 using Shared.Logging;
+using VRage.Library.Collections;
 using VRage.Network;
+using VRage.Utils;
 
 namespace TorchPlugin
 {
@@ -23,6 +25,9 @@ namespace TorchPlugin
         private static string path;
         private static Dictionary<ulong, HashSet<uint>> licenses;
         private static bool dirty;
+        private static string skinPath;
+        private static Dictionary<ulong, HashSet<string>> skins;
+        private static bool skinsDirty;
 
         internal static void Start(string storage, IPluginLogger logger)
         {
@@ -45,10 +50,28 @@ namespace TorchPlugin
                 log.Warning(e, "Offline DLC cache unreadable, starting empty");
             }
 
+            skinPath = Path.Combine(storage, "OfflineProjectionSkins.json");
+            skins = new Dictionary<ulong, HashSet<string>>();
+            try
+            {
+                if (File.Exists(skinPath))
+                {
+                    var saved = JsonConvert.DeserializeObject<Dictionary<ulong, HashSet<string>>>(File.ReadAllText(skinPath));
+                    if (saved == null || saved.Any(p => p.Key == 0 || p.Value == null || p.Value.Any(string.IsNullOrWhiteSpace)))
+                        throw new InvalidDataException("Invalid offline skin snapshot");
+                    skins = saved;
+                }
+            }
+            catch (Exception e)
+            {
+                log.Warning(e, "Offline skin cache unreadable, starting empty");
+            }
+
             server = MyMultiplayer.Static;
             if (server == null) return;
             server.ClientJoined += OnJoined;
             log.Info($"Loaded offline projection DLC for {licenses.Count} accounts");
+            log.Info($"Loaded offline projection skins for {skins.Count} accounts");
         }
 
         private static void OnJoined(ulong steamId, string name)
@@ -83,20 +106,51 @@ namespace TorchPlugin
             }
         }
 
-        internal static void Flush()
+        internal static void CaptureSkins(ulong steamId, MyHashSetDictionary<ulong, MyStringHash> inventory)
         {
-            if (!dirty) return;
+            if (server == null || steamId == 0 || inventory == null) return;
             try
             {
-                string temp = path + ".tmp";
-                File.WriteAllText(temp, JsonConvert.SerializeObject(licenses));
-                if (File.Exists(path)) File.Replace(temp, path, null);
-                else File.Move(temp, path);
-                dirty = false;
+                if (!server.Members.Contains(steamId) || !inventory.TryGet(steamId, out var verified)) return;
+                // Copy the server's accepted asset IDs. A later update mutates the set in place.
+                var ids = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var item in verified)
+                    if (!string.IsNullOrWhiteSpace(item.String)) ids.Add(item.String);
+
+                if (ids.Count == 0)
+                    skinsDirty |= skins.Remove(steamId);
+                else if (!skins.TryGetValue(steamId, out var previous) || !previous.SetEquals(ids))
+                {
+                    skins[steamId] = ids;
+                    skinsDirty = true;
+                }
             }
             catch (Exception e)
             {
-                log.Warning(e, "Failed to save offline projection DLC");
+                log.Warning(e, "Could not capture verified projection skins");
+            }
+        }
+
+        internal static void Flush()
+        {
+            Save(path, licenses, ref dirty);
+            Save(skinPath, skins, ref skinsDirty);
+        }
+
+        private static void Save(string file, object snapshot, ref bool changed)
+        {
+            if (!changed) return;
+            try
+            {
+                string temp = file + ".tmp";
+                File.WriteAllText(temp, JsonConvert.SerializeObject(snapshot));
+                if (File.Exists(file)) File.Replace(temp, file, null);
+                else File.Move(temp, file);
+                changed = false;
+            }
+            catch (Exception e)
+            {
+                log.Warning(e, $"Failed to save {file}");
             }
         }
 
@@ -107,12 +161,25 @@ namespace TorchPlugin
             Flush();
             dirty = false;
             licenses = null;
+            skinsDirty = false;
+            skins = null;
         }
 
         internal static bool OwnsOffline(long owner, ulong steamId, uint appId)
         {
-            return server != null && owner != 0 && steamId != 0 && appId != 0 &&
-                   licenses.TryGetValue(steamId, out var owned) && owned.Contains(appId) &&
+            return server != null && appId != 0 && licenses.TryGetValue(steamId, out var owned) &&
+                   owned.Contains(appId) && IsOfflineOwner(owner, steamId);
+        }
+
+        internal static bool OwnsSkinOffline(long owner, ulong steamId, MyStringHash skin)
+        {
+            return server != null && skins.TryGetValue(steamId, out var owned) &&
+                   owned.Contains(skin.String) && IsOfflineOwner(owner, steamId);
+        }
+
+        private static bool IsOfflineOwner(long owner, ulong steamId)
+        {
+            return owner != 0 && steamId != 0 &&
                    MySession.Static?.Players?.TryGetSteamId(owner) == steamId &&
                    !server.Members.Contains(steamId);
         }
@@ -134,6 +201,26 @@ namespace TorchPlugin
 
         [HarmonyFinalizer]
         private static void Finalizer(long __state) => Owner = __state;
+    }
+
+    [HarmonyPatch(typeof(MySessionComponentGameInventory), "UpdateClientGameInventory")]
+    internal static class ProjectionInventorySnapshotPatch
+    {
+        [HarmonyPostfix]
+        private static void Postfix(ulong __0, MyHashSetDictionary<ulong, MyStringHash> ___m_clientAvailableItems)
+            => OfflineDlcCache.CaptureSkins(__0, ___m_clientAvailableItems);
+    }
+
+    // ValidateItem still checks the asset definition's DLC after HasClientItem.
+    [HarmonyPatch(typeof(MySessionComponentGameInventory), "HasClientItem")]
+    internal static class OfflineProjectionSkinPatch
+    {
+        [HarmonyPostfix]
+        private static void Postfix(MyStringHash __0, ulong __1, ref bool __result)
+        {
+            if (!__result && ProjectionOwnerScope.Owner != 0)
+                __result = OfflineDlcCache.OwnsSkinOffline(ProjectionOwnerScope.Owner, __1, __0);
+        }
     }
 
     [HarmonyPatch(typeof(MySessionComponentDLC), "HasClientDLC")]
