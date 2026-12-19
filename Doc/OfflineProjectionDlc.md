@@ -10,6 +10,19 @@ During the same server-local projection scope, a failed `HasClientItem` check ca
 
 The plugin storage directory holds `OfflineProjectionDlc.json` (Steam IDs and DLC app IDs) and `OfflineProjectionSkins.json` (Steam IDs and asset IDs). Keep both files private and writable only by trusted administrators and Torch. Changes are saved every 300 simulation ticks and on session unload. Each file loads independently. An unreadable file starts an empty cache. To reset a cache, stop Torch and move its file out of plugin storage.
 
+## SRS BASE A placement diagnostics
+
+Search the Torch log for `ProjectionSkinTrace`. The startup message identifies the target grid, 115878029101214498. Each sample follows one synchronous projector build. The trace logs up to three examples per owner status and outcome per UTC minute. Sample counts do not measure total construction.
+
+| Field | Observation |
+|---|---|
+| `projected` | Skin of the projected slim block at the start of BuildInternal |
+| `requested` | Skin passed from the projector to the grid |
+| `accepted` | Skin passed to BuildBlockSuccess by the grid |
+| `actual` | Skin on the returned block immediately after construction |
+
+`empty` means the game supplied an empty skin. A dash means the stage was not observed. Compare `owner` against `scopeOwner` at grid entry and the resolved `steam` against `sender`. Check `local` and `status` for fallback eligibility. The DLC counters cover calls observed by the existing DLC patch, including cached successes and remaining denials. The trace makes no additional inventory or license requests. A preserved skin could still be changed later. After collecting a reproduction, remove the temporary diagnostics or retarget the grid constant for a separate investigation.
+
 ## Verification
 
 Run the following from the repository root in a Visual Studio Developer PowerShell after a Release build. The test uses real Harmony and VRage types with simulated game calls. The test's simulated event context intentionally shadows the game type (CS0436).
@@ -19,7 +32,7 @@ $torch = 'C:\Torch\server'
 $out = 'TorchPlugin\obj\SkinTests'
 New-Item -ItemType Directory -Force $out | Out-Null
 Copy-Item TorchPlugin\bin\Release\0Harmony.dll,TorchPlugin\bin\Release\Newtonsoft.Json.dll,"$torch\DedicatedServer64\VRage.dll","$torch\DedicatedServer64\VRage.Library.dll","$torch\DedicatedServer64\VRage.Math.dll" -Destination $out
-csc.exe /nologo /nowarn:0436 /langversion:7.3 /platform:x64 "/out:$out\OfflineDlcTests.exe" "/r:$torch\netstandard.dll" "/r:$out\0Harmony.dll" "/r:$out\Newtonsoft.Json.dll" "/r:$out\VRage.dll" "/r:$out\VRage.Library.dll" TorchPlugin\OfflineDlcCache.cs tests\OfflineDlcTests.cs
+csc.exe /nologo /nowarn:0436 /langversion:7.3 /platform:x64 "/out:$out\OfflineDlcTests.exe" "/r:$torch\netstandard.dll" "/r:$out\0Harmony.dll" "/r:$out\Newtonsoft.Json.dll" "/r:$out\VRage.dll" "/r:$out\VRage.Library.dll" "/r:$out\VRage.Math.dll" TorchPlugin\OfflineDlcCache.cs TorchPlugin\ProjectionSkinDiagnostics.cs tests\OfflineDlcTests.cs
 if ($LASTEXITCODE -eq 0) { & "$out\OfflineDlcTests.exe" }
 ```
 

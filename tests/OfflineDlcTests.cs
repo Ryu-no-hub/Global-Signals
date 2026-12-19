@@ -8,17 +8,21 @@ using HarmonyLib;
 using Sandbox.Engine.Multiplayer;
 using Sandbox.Engine.Networking;
 using Sandbox.Game.Entities.Blocks;
+using Sandbox.Game.Entities;
+using Sandbox.Game.Entities.Cube;
 using Sandbox.Game.SessionComponents;
 using TorchPlugin;
 using VRage.Library.Collections;
 using VRage.Network;
 using VRage.Utils;
+using VRageMath;
 
 namespace Shared.Logging
 {
     internal class IPluginLogger
     {
-        public void Info(string text) { }
+        public readonly List<string> Lines = new List<string>();
+        public void Info(string text) => Lines.Add(text);
         public void Warning(Exception e, string text) => Console.WriteLine(text);
     }
 }
@@ -105,12 +109,50 @@ namespace Sandbox.Game.SessionComponents
     }
 }
 
+namespace Sandbox.Game.Entities.Cube
+{
+    internal class MySlimBlock
+    {
+        public MyStringHash SkinSubtypeId;
+        public MySlimBlock BlockDefinition => this;
+        public MySlimBlock Id => this;
+        public string SubtypeName => "TestBlock";
+    }
+}
+
+namespace Sandbox.Game.Entities
+{
+    internal class MyCubeGrid
+    {
+        public struct MyBlockVisuals { public MyStringHash SkinId; }
+        public struct MyBlockLocation { public Vector3I Min; }
+        public long EntityId;
+        public MySlimBlock Source;
+        public MySlimBlock GetCubeBlock(Vector3I pos) => Source;
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public MySlimBlock BuildBlockRequestInternal(MyBlockVisuals visuals, MyBlockLocation location,
+            MyStringHash accepted, long builder, bool instant, long owner, ulong sender, bool projection)
+            => BuildBlockSuccess(0, accepted, location);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private MySlimBlock BuildBlockSuccess(int color, MyStringHash skin, MyBlockLocation location)
+            => new MySlimBlock { SkinSubtypeId = skin };
+    }
+}
+
 namespace Sandbox.Game.Entities.Blocks
 {
     internal class MyProjectorBase
     {
+        public long EntityId => 13;
+        public readonly MyCubeGrid CubeGrid = new MyCubeGrid();
+        public readonly MyCubeGrid ProjectedGrid = new MyCubeGrid();
+        public bool Build(int position, long owner, Func<bool> check)
+            => BuildInternal(new Vector3I(position), owner, 99, check);
+
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public bool BuildInternal(int position, long owner, Func<bool> check) => check();
+        private bool BuildInternal(Vector3I position, long owner, long builder, Func<bool> check) => check();
     }
 }
 
@@ -133,9 +175,9 @@ internal static class OfflineDlcTests
         var other = MyStringHash.GetOrCompute("Other_Armor");
         var projector = new MyProjectorBase();
         Func<bool> owns = () => dlc.HasClientDLC(1, 10);
-        Func<bool> build = () => projector.BuildInternal(0, 1, owns);
+        Func<bool> build = () => projector.Build(0, 1, owns);
         Func<bool> hasSilver = () => inventory.HasClientItem(silver, 10);
-        Func<bool> placeSilver = () => projector.BuildInternal(0, 1, () => hasSilver() && owns());
+        Func<bool> placeSilver = () => projector.Build(0, 1, () => hasSilver() && owns());
         new Harmony("offline.dlc.tests").PatchAll(typeof(OfflineDlcTests).Assembly);
         OfflineDlcCache.Start(dir, logger);
         Check(!build(), "unknown account");
@@ -146,37 +188,57 @@ internal static class OfflineDlcTests
         inventory.UpdateClientGameInventory(10, new[] { "Other_Armor" }, false);
         Check(hasSilver(), "vanilla online skin");
         inventory = new MySessionComponentGameInventory();
-        Check(!projector.BuildInternal(0, 1, hasSilver), "online missing skin stays denied");
+        Check(!projector.Build(0, 1, hasSilver), "online missing skin stays denied");
         OfflineDlcCache.Flush();
         clients.Members.Clear();
         OfflineDlcCache.Stop();
         OfflineDlcCache.Start(dir, logger);
         Check(build(), "offline after restart");
         Check(placeSilver(), "offline Silver Armor passes inventory and DLC after restart");
+        Check(!logger.Lines.Exists(s => s.Contains("outcome=")), "unrelated grid excluded");
+        projector.CubeGrid.EntityId = ProjectionSkinDiagnostics.GridId;
+        projector.ProjectedGrid.Source = new MySlimBlock { SkinSubtypeId = silver };
+        Func<MyStringHash, MyStringHash, bool> trace = (request, accepted) =>
+            projector.Build(0, 1, () => owns() && projector.CubeGrid.BuildBlockRequestInternal(
+                new MyCubeGrid.MyBlockVisuals { SkinId = request },
+                new MyCubeGrid.MyBlockLocation { Min = new Vector3I(3) },
+                accepted, 99, true, 1, 10, true).SkinSubtypeId == accepted);
+        Check(trace(silver, silver) && logger.Lines.Exists(s => s.Contains("outcome=preserved") &&
+            s.Contains("status=offline") && s.Contains("dlcChecks=1") && s.Contains("actual=Silver_Armor") &&
+            s.Contains("scopeOwner=1") && s.Contains("dlcRestored=1")),
+            "trace preserved skin and DLC check");
+        Check(trace(default, default) && logger.Lines.Exists(s => s.Contains("outcome=projector-change")),
+            "trace projector skin loss");
+        Check(trace(silver, default) && logger.Lines.Exists(s => s.Contains("outcome=grid-change")),
+            "trace grid skin loss");
+        for (int i = 0; i < 10; i++) trace(silver, silver);
+        Check(logger.Lines.FindAll(s => s.Contains("outcome=preserved")).Count <= 6, "rate limited across at most two minutes");
         Check(!hasSilver(), "skin fallback excluded from ordinary placement");
-        Check(!projector.BuildInternal(0, 1, () => inventory.HasClientItem(other, 10)), "rejected skin excluded");
-        Check(!projector.BuildInternal(0, 2, hasSilver), "wrong skin owner");
-        Check(!projector.BuildInternal(0, 1, () => inventory.HasClientItem(silver, 20)), "wrong skin account");
-        Check(!projector.BuildInternal(0, 1, () => hasSilver() && dlc.HasClientDLC(2, 10)), "skin cannot grant DLC");
+        Check(!projector.Build(0, 1, () => inventory.HasClientItem(other, 10)), "rejected skin excluded");
+        Check(!projector.Build(0, 2, hasSilver), "wrong skin owner");
+        Check(!projector.Build(0, 1, () => inventory.HasClientItem(silver, 20)), "wrong skin account");
+        Check(!projector.Build(0, 1, () => hasSilver() && dlc.HasClientDLC(2, 10)), "skin cannot grant DLC");
         Check(!owns(), "ordinary placement");
-        Check(!projector.BuildInternal(0, 1, () => dlc.HasClientDLC(2, 10)), "different DLC");
-        Check(!projector.BuildInternal(0, 1, () => dlc.HasClientDLC(1, 20)), "different account");
-        Check(!projector.BuildInternal(0, 2, owns), "unresolved owner");
+        Check(!projector.Build(0, 1, () => dlc.HasClientDLC(2, 10)), "different DLC");
+        Check(!projector.Build(0, 1, () => dlc.HasClientDLC(1, 20)), "different account");
+        Check(!projector.Build(0, 2, owns), "unresolved owner");
         MyEventContext.Current.IsLocallyInvoked = false;
         Check(!build(), "remote request");
-        Check(!projector.BuildInternal(0, 1, hasSilver), "remote request cannot restore skin");
+        Check(!projector.Build(0, 1, hasSilver), "remote request cannot restore skin");
         MyEventContext.Current.IsLocallyInvoked = true;
-        Check(projector.BuildInternal(0, 1, () => owns() && !projector.BuildInternal(0, 2, owns) && owns()), "nested requests");
-        try { projector.BuildInternal(0, 1, () => throw new InvalidOperationException()); }
+        Check(projector.Build(0, 1, () => owns() && !projector.Build(0, 2, owns) && owns()), "nested requests");
+        try { projector.Build(0, 1, () => throw new InvalidOperationException()); }
         catch (InvalidOperationException) { }
         Check(!owns(), "exception cleanup");
+        Check(ProjectionSkinDiagnostics.Current == null && logger.Lines.Exists(s => s.Contains("outcome=exception")),
+            "trace exception cleanup");
         Check(!hasSilver(), "skin scope cleared on exception");
         clients.Join(10);
         inventory.UpdateClientGameInventory(10, new[] { "Other_Armor" }, true);
         clients.Members.Clear();
         inventory = new MySessionComponentGameInventory();
         Check(!placeSilver() && build(), "replacement drops Silver Armor while retaining DLC");
-        Check(projector.BuildInternal(0, 1, () => inventory.HasClientItem(other, 10)), "replacement adds new skin");
+        Check(projector.Build(0, 1, () => inventory.HasClientItem(other, 10)), "replacement adds new skin");
         MyGameService.GameServer.Licensed = 0;
         clients.Join(10);
         inventory.UpdateClientGameInventory(10, new string[0], true);
@@ -184,7 +246,7 @@ internal static class OfflineDlcTests
         OfflineDlcCache.Stop();
         OfflineDlcCache.Start(dir, logger);
         Check(!build(), "revocation persisted on unload");
-        Check(!projector.BuildInternal(0, 1, () => inventory.HasClientItem(other, 10)), "empty skin inventory persisted");
+        Check(!projector.Build(0, 1, () => inventory.HasClientItem(other, 10)), "empty skin inventory persisted");
         dlc.Vanilla = true;
         Check(build(), "vanilla success preserved");
         OfflineDlcCache.Stop();
@@ -195,7 +257,7 @@ internal static class OfflineDlcTests
         File.WriteAllText(path, "{");
         OfflineDlcCache.Start(dir, logger);
         Check(!build(), "corrupt file fails closed");
-        Check(!projector.BuildInternal(0, 1, hasSilver), "corrupt skin file fails closed");
+        Check(!projector.Build(0, 1, hasSilver), "corrupt skin file fails closed");
         OfflineDlcCache.Stop();
         File.Delete(path);
         File.Delete(skinPath);

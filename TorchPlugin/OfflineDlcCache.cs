@@ -70,6 +70,7 @@ namespace TorchPlugin
             server = MyMultiplayer.Static;
             if (server == null) return;
             server.ClientJoined += OnJoined;
+            ProjectionSkinDiagnostics.Start(logger);
             log.Info($"Loaded offline projection DLC for {licenses.Count} accounts");
             log.Info($"Loaded offline projection skins for {skins.Count} accounts");
         }
@@ -156,6 +157,7 @@ namespace TorchPlugin
 
         internal static void Stop()
         {
+            ProjectionSkinDiagnostics.Stop();
             if (server != null) server.ClientJoined -= OnJoined;
             server = null;
             Flush();
@@ -229,8 +231,16 @@ namespace TorchPlugin
         [HarmonyPostfix]
         private static void Postfix(uint __0, ulong __1, ref bool __result)
         {
+            bool original = __result;
             if (!__result && ProjectionOwnerScope.Owner != 0)
                 __result = OfflineDlcCache.OwnsOffline(ProjectionOwnerScope.Owner, __1, __0);
+            var sample = ProjectionSkinDiagnostics.Current;
+            if (sample != null)
+            {
+                sample.DlcChecks++;
+                if (!original && __result) sample.DlcRestored++;
+                if (!__result) sample.DlcDenied++;
+            }
         }
     }
 }
