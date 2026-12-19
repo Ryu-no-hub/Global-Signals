@@ -1,8 +1,8 @@
-// Compile together with OfflineDlcCache.cs, Harmony and Newtonsoft.Json.
-// Only the game interfaces are simulated. Harmony patches the stand-ins below.
+// Run in a separate process. Torch and Harmony patch simulated game methods.
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using HarmonyLib;
 using Sandbox.Engine.Multiplayer;
@@ -12,6 +12,7 @@ using Sandbox.Game.Entities;
 using Sandbox.Game.Entities.Cube;
 using Sandbox.Game.SessionComponents;
 using TorchPlugin;
+using Torch.Managers.PatchManager;
 using VRage.Library.Collections;
 using VRage.Network;
 using VRage.Utils;
@@ -148,23 +149,59 @@ namespace Sandbox.Game.Entities.Blocks
         public long EntityId => 13;
         public readonly MyCubeGrid CubeGrid = new MyCubeGrid();
         public readonly MyCubeGrid ProjectedGrid = new MyCubeGrid();
+        private readonly Stack<Action> actions = new Stack<Action>();
         public bool Build(int position, long owner, Func<bool> check)
-            => BuildInternal(new Vector3I(position), owner, 99, check);
+        {
+            bool result = false;
+            actions.Push(() => result = check());
+            try { BuildInternal(new Vector3I(position), owner, 99, true, owner); }
+            finally { actions.Pop(); }
+            return result;
+        }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private bool BuildInternal(Vector3I position, long owner, long builder, Func<bool> check) => check();
+        private void BuildInternal(Vector3I position, long owner, long builder, bool instant, long builtBy)
+        {
+            if (owner == 0) return;
+            actions.Peek()();
+        }
     }
 }
 
 internal static class OfflineDlcTests
 {
+    private static bool deny;
+    private static int limitChecks;
+    public static bool Limit()
+    {
+        limitChecks++;
+        return !deny;
+    }
+
     private static void Check(bool ok, string name)
     {
         if (!ok) throw new Exception(name);
         Console.WriteLine("PASS " + name);
     }
 
-    public static void Main()
+    public static void Main(string[] args)
+    {
+        string torch = Path.GetFullPath(args[0]);
+        AppDomain.CurrentDomain.AssemblyResolve += (sender, e) =>
+        {
+            string file = new AssemblyName(e.Name).Name + ".dll";
+            foreach (var root in new[] { torch, Path.Combine(torch, "DedicatedServer64") })
+            {
+                var path = Path.Combine(root, file);
+                if (File.Exists(path)) return Assembly.LoadFrom(path);
+            }
+            return null;
+        };
+        Run();
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void Run()
     {
         var dir = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString())).FullName;
         var logger = new Shared.Logging.IPluginLogger();
@@ -178,8 +215,24 @@ internal static class OfflineDlcTests
         Func<bool> build = () => projector.Build(0, 1, owns);
         Func<bool> hasSilver = () => inventory.HasClientItem(silver, 10);
         Func<bool> placeSilver = () => projector.Build(0, 1, () => hasSilver() && owns());
+        foreach (var t in typeof(PatchManager).Assembly.GetTypes())
+            if (t.Namespace?.StartsWith("Torch.Managers.PatchManager") == true)
+                Torch.Utils.ReflectedManager.Process(t);
+        var manager = new PatchManager(null);
+        var target = typeof(MyProjectorBase).GetMethod("BuildInternal", BindingFlags.NonPublic | BindingFlags.Instance);
+        manager.GetPattern(target).Prefixes.Add(typeof(OfflineDlcTests).GetMethod(nameof(Limit)));
+        ProjectionOwnerScope.Patch(manager.AcquireContext());
         new Harmony("offline.dlc.tests").PatchAll(typeof(OfflineDlcTests).Assembly);
+        manager.Commit();
+        Check(ProjectionOwnerScope.Registered && manager.GetPattern(target).Transpilers.Count == 1,
+            "shared Torch projector registration");
         OfflineDlcCache.Start(dir, logger);
+        deny = true;
+        bool called = false;
+        projector.Build(0, 1, () => called = true);
+        Check(limitChecks == 1 && !called && ProjectionOwnerScope.Owner == 0, "Torch limit refusal skips placement");
+        deny = false;
+        Check(!projector.Build(0, 0, () => true) && ProjectionOwnerScope.Owner == 0, "early return cleanup");
         Check(!build(), "unknown account");
         MyGameService.GameServer.Licensed = 1;
         clients.Join(10);
@@ -197,6 +250,9 @@ internal static class OfflineDlcTests
         Check(placeSilver(), "offline Silver Armor passes inventory and DLC after restart");
         Check(!logger.Lines.Exists(s => s.Contains("outcome=")), "unrelated grid excluded");
         projector.CubeGrid.EntityId = ProjectionSkinDiagnostics.GridId;
+        projector.CubeGrid.BuildBlockRequestInternal(default, default, silver, 99, true, 1, 10, true);
+        Check(logger.Lines.Exists(s => s.Contains("outcome=missing-projector-scope")),
+            "grid reports missing projector scope independently");
         projector.ProjectedGrid.Source = new MySlimBlock { SkinSubtypeId = silver };
         Func<MyStringHash, MyStringHash, bool> trace = (request, accepted) =>
             projector.Build(0, 1, () => owns() && projector.CubeGrid.BuildBlockRequestInternal(
@@ -227,8 +283,20 @@ internal static class OfflineDlcTests
         Check(!projector.Build(0, 1, hasSilver), "remote request cannot restore skin");
         MyEventContext.Current.IsLocallyInvoked = true;
         Check(projector.Build(0, 1, () => owns() && !projector.Build(0, 2, owns) && owns()), "nested requests");
+        Check(projector.Build(0, 1, () =>
+        {
+            var outer = ProjectionSkinDiagnostics.Current;
+            try { projector.Build(0, 2, () => throw new InvalidOperationException()); }
+            catch (InvalidOperationException)
+            {
+                return outer != null && outer == ProjectionSkinDiagnostics.Current && owns() && hasSilver();
+            }
+            return false;
+        }), "nested exception restores outer owner and trace");
+        bool propagated = false;
         try { projector.Build(0, 1, () => throw new InvalidOperationException()); }
-        catch (InvalidOperationException) { }
+        catch (InvalidOperationException) { propagated = true; }
+        Check(propagated, "exception propagated");
         Check(!owns(), "exception cleanup");
         Check(ProjectionSkinDiagnostics.Current == null && logger.Lines.Exists(s => s.Contains("outcome=exception")),
             "trace exception cleanup");

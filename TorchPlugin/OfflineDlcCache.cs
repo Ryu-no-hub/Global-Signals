@@ -7,12 +7,10 @@ using Newtonsoft.Json;
 using Sandbox.Engine.Multiplayer;
 using Sandbox.Engine.Networking;
 using Sandbox.Game;
-using Sandbox.Game.Entities.Blocks;
 using Sandbox.Game.SessionComponents;
 using Sandbox.Game.World;
 using Shared.Logging;
 using VRage.Library.Collections;
-using VRage.Network;
 using VRage.Utils;
 
 namespace TorchPlugin
@@ -185,24 +183,6 @@ namespace TorchPlugin
                    MySession.Static?.Players?.TryGetSteamId(owner) == steamId &&
                    !server.Members.Contains(steamId);
         }
-    }
-
-    // Both CheckMissingDlcs and BuildBlockRequestInternal run synchronously
-    // inside BuildInternal. Restore the previous owner even on nested calls or exceptions.
-    [HarmonyPatch(typeof(MyProjectorBase), "BuildInternal")]
-    internal static class ProjectionOwnerScope
-    {
-        [ThreadStatic] internal static long Owner;
-
-        [HarmonyPrefix]
-        private static void Prefix(long __1, out long __state)
-        {
-            __state = Owner;
-            Owner = MyEventContext.Current.IsLocallyInvoked ? __1 : 0;
-        }
-
-        [HarmonyFinalizer]
-        private static void Finalizer(long __state) => Owner = __state;
     }
 
     [HarmonyPatch(typeof(MySessionComponentGameInventory), "UpdateClientGameInventory")]

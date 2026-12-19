@@ -10,9 +10,15 @@ During the same server-local projection scope, a failed `HasClientItem` check ca
 
 The plugin storage directory holds `OfflineProjectionDlc.json` (Steam IDs and DLC app IDs) and `OfflineProjectionSkins.json` (Steam IDs and asset IDs). Keep both files private and writable only by trusted administrators and Torch. Changes are saved every 300 simulation ticks and on session unload. Each file loads independently. An unreadable file starts an empty cache. To reset a cache, stop Torch and move its file out of plugin storage.
 
+## Torch patch compatibility
+
+`ProjectionOwnerScope` registers a Torch patch shim for the five-argument `MyProjectorBase.BuildInternal`. Torch runs BlockLimiter's prefix before the wrapped method body. A denied build skips the body. An allowed build stores the owner for local requests and starts the diagnostic sample. A `finally` block restores the previous state even if nested construction throws. Keep this method under one patch manager. Applying a separate Harmony patch to it risks losing either the owner scope or BlockLimiter's checks when the other manager commits.
+
 ## SRS BASE A placement diagnostics
 
 Search the Torch log for `ProjectionSkinTrace`. The startup message identifies the target grid, 115878029101214498. Each sample follows one synchronous projector build. The trace logs up to three examples per owner status and outcome per UTC minute. Sample counts do not measure total construction.
+
+Expect `torchScopeRegistered=True` at startup. This confirms registration only. On the target grid, a projected grid request without a sample independently logs `outcome=missing-projector-scope`. Check the placement path and patch registration if this appears. A refusal by BlockLimiter before entering the method body produces no placement sample.
 
 | Field | Observation |
 |---|---|
@@ -25,15 +31,15 @@ Search the Torch log for `ProjectionSkinTrace`. The startup message identifies t
 
 ## Verification
 
-Run the following from the repository root in a Visual Studio Developer PowerShell after a Release build. The test uses real Harmony and VRage types with simulated game calls. The test's simulated event context intentionally shadows the game type (CS0436).
+Run the following from the repository root in a Visual Studio Developer PowerShell after a Release build. The separate test process uses Torch PatchManager, Harmony and VRage with a simulated projector and limit prefix. The test's simulated event context intentionally shadows the game type (CS0436).
 
 ```powershell
 $torch = 'C:\Torch\server'
 $out = 'TorchPlugin\obj\SkinTests'
 New-Item -ItemType Directory -Force $out | Out-Null
 Copy-Item TorchPlugin\bin\Release\0Harmony.dll,TorchPlugin\bin\Release\Newtonsoft.Json.dll,"$torch\DedicatedServer64\VRage.dll","$torch\DedicatedServer64\VRage.Library.dll","$torch\DedicatedServer64\VRage.Math.dll" -Destination $out
-csc.exe /nologo /nowarn:0436 /langversion:7.3 /platform:x64 "/out:$out\OfflineDlcTests.exe" "/r:$torch\netstandard.dll" "/r:$out\0Harmony.dll" "/r:$out\Newtonsoft.Json.dll" "/r:$out\VRage.dll" "/r:$out\VRage.Library.dll" "/r:$out\VRage.Math.dll" TorchPlugin\OfflineDlcCache.cs TorchPlugin\ProjectionSkinDiagnostics.cs tests\OfflineDlcTests.cs
-if ($LASTEXITCODE -eq 0) { & "$out\OfflineDlcTests.exe" }
+csc.exe /nologo /nowarn:0436 /langversion:7.3 /platform:x64 "/out:$out\OfflineDlcTests.exe" "/r:$torch\netstandard.dll" "/r:$torch\Torch.dll" "/r:$torch\Torch.API.dll" "/r:$out\0Harmony.dll" "/r:$out\Newtonsoft.Json.dll" "/r:$out\VRage.dll" "/r:$out\VRage.Library.dll" "/r:$out\VRage.Math.dll" TorchPlugin\OfflineDlcCache.cs TorchPlugin\ProjectionOwnerScope.cs TorchPlugin\ProjectionSkinDiagnostics.cs tests\OfflineDlcTests.cs
+if ($LASTEXITCODE -eq 0) { & "$out\OfflineDlcTests.exe" $torch }
 ```
 
 For an in-game check, have a player who owns Economy and Silver Armor join and set up Build & Repair with a projection containing Silver Armor on a vanilla block and an owned DLC block. Include an unowned DLC block as a control. Confirm the owner's skin snapshot includes `Silver_Armor`. Provide components and keep the grid active. Disconnect the owner, save and restart Torch. Before the owner reconnects, run the welder. The owned and vanilla blocks should place with Silver Armor. The unowned block should remain projected. Repeat with the owner online to check vanilla behavior.

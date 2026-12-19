@@ -16,7 +16,6 @@ namespace TorchPlugin
 {
     // One synchronous BuildInternal call covers both the projector and the grid.
     // Keep diagnostic state independent of the ownership patches.
-    [HarmonyPatch(typeof(MyProjectorBase), "BuildInternal")]
     internal static class ProjectionSkinDiagnostics
     {
         internal const long GridId = 115878029101214498;
@@ -39,23 +38,21 @@ namespace TorchPlugin
         {
             log = logger;
             counts.Clear();
-            log.Info($"ProjectionSkinTrace enabled grid={GridId}");
+            log.Info($"ProjectionSkinTrace enabled grid={GridId} torchScopeRegistered={ProjectionOwnerScope.Registered}");
         }
 
         internal static void Stop() => log = null;
 
-        [HarmonyPrefix]
-        private static void Prefix(MyProjectorBase __instance, Vector3I __0, long __1, long __2, out Sample __state)
+        internal static void Begin(MyProjectorBase projector, Vector3I position, long owner, long builder)
         {
-            __state = Current;
             Current = null;
-            if (log == null || __instance.CubeGrid?.EntityId != GridId) return;
             try
             {
-                var block = __instance.ProjectedGrid?.GetCubeBlock(__0);
+                if (log == null || projector.CubeGrid?.EntityId != GridId) return;
+                var block = projector.ProjectedGrid?.GetCubeBlock(position);
                 Current = new Sample
                 {
-                    Projector = __instance.EntityId, Source = __0, Owner = __1, Builder = __2,
+                    Projector = projector.EntityId, Source = position, Owner = owner, Builder = builder,
                     Local = MyEventContext.Current.IsLocallyInvoked,
                     Subtype = block?.BlockDefinition?.Id.SubtypeName ?? "missing",
                     Projected = block == null ? "missing" : Skin(block.SkinSubtypeId)
@@ -66,14 +63,20 @@ namespace TorchPlugin
 
         internal static string Skin(MyStringHash id) => id == MyStringHash.NullOrEmpty ? "empty" : id.String;
 
-        [HarmonyFinalizer]
-        private static void Finalizer(Sample __state, Exception __exception)
+        internal static void End(Sample previous, bool completed)
         {
             var sample = Current;
-            Current = __state;
+            Current = previous;
             if (sample == null || log == null) return;
-            try { Write(sample, __exception); }
+            try { Write(sample, completed); }
             catch (Exception e) { ReportError(e); }
+        }
+
+        internal static void MissingScope(Vector3I destination, MyStringHash requested, long owner, ulong sender)
+        {
+            if (log == null || !Allow("missing-projector-scope")) return;
+            log.Info($"ProjectionSkinTrace grid={GridId} outcome=missing-projector-scope " +
+                $"destination={destination} requested={Skin(requested)} owner={owner} sender={sender}");
         }
 
         private static bool Allow(string key)
@@ -102,13 +105,13 @@ namespace TorchPlugin
             catch (Exception) { /* A logging failure must never interrupt construction. */ }
         }
 
-        private static void Write(Sample s, Exception exception)
+        private static void Write(Sample s, bool completed)
         {
             var steam = MySession.Static?.Players?.TryGetSteamId(s.Owner) ?? 0;
             var server = MyMultiplayer.Static;
             string status = steam == 0 || server == null ? "unknown" :
                 server.Members.Contains(steam) ? "online" : "offline";
-            string outcome = exception != null ? "exception" :
+            string outcome = !completed ? "exception" :
                 !s.GridRequest ? "no-grid-request" : !s.BuildCalled ? "no-build" :
                 !s.Placed ? "no-block" : s.Projected == "missing" || s.Projected == "empty" ? "no-source-skin" :
                 s.Requested != s.Projected ? "projector-change" : s.Accepted != s.Requested ? "grid-change" :
@@ -119,7 +122,7 @@ namespace TorchPlugin
                 $"block={s.Subtype} source={s.Source} destination={s.Destination} " +
                 $"projected={s.Projected} requested={s.Requested ?? "-"} accepted={s.Accepted ?? "-"} " +
                 $"actual={s.Actual ?? "-"} dlcChecks={s.DlcChecks} dlcRestored={s.DlcRestored} dlcDenied={s.DlcDenied} " +
-                $"outcome={outcome} exception={exception?.GetType().Name ?? "-"}");
+                $"outcome={outcome}");
         }
     }
 
@@ -128,12 +131,17 @@ namespace TorchPlugin
     {
         [HarmonyPrefix]
         private static void Prefix(MyCubeGrid __instance, MyCubeGrid.MyBlockVisuals __0,
-            MyCubeGrid.MyBlockLocation __1, ulong __6, bool __7)
+            MyCubeGrid.MyBlockLocation __1, long __5, ulong __6, bool __7)
         {
-            var s = ProjectionSkinDiagnostics.Current;
-            if (s == null || !__7 || __instance.EntityId != ProjectionSkinDiagnostics.GridId) return;
+            if (!__7 || __instance.EntityId != ProjectionSkinDiagnostics.GridId) return;
             try
             {
+                var s = ProjectionSkinDiagnostics.Current;
+                if (s == null)
+                {
+                    ProjectionSkinDiagnostics.MissingScope(__1.Min, __0.SkinId, __5, __6);
+                    return;
+                }
                 s.GridRequest = true;
                 s.ScopeOwner = ProjectionOwnerScope.Owner;
                 s.Sender = __6;
