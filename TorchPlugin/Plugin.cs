@@ -1081,6 +1081,8 @@ namespace TorchPlugin
             if (gpsCollection == null)
                 return;
 
+            // Share the contact state across recipients before the next scan advances its history.
+            var scanSignals = new Dictionary<(long OwnerKey, long TargetId), (float Brightness, bool IsNew, bool Moved)>();
             foreach (MyPlayer player in MySession.Static.Players.GetOnlinePlayers())
             {
                 long identityId = player.Identity.IdentityId;
@@ -1160,15 +1162,19 @@ namespace TorchPlugin
                     // Friendly/Foe colour relative to the radar owner, with the mod's fallbacks.
                     Color baseColor = ComputeGridColor(grid, radarOwnerId, radarOwnerFaction);
 
-                    bool isNew;
-                    bool moved;
-                    float brightness = UpdateSignalState(ownerKey, targetId, position, out isNew, out moved);
+                    var signalKey = (ownerKey, targetId);
+                    if (!scanSignals.TryGetValue(signalKey, out var signal))
+                    {
+                        float brightness = UpdateSignalState(ownerKey, targetId, position, out bool isNew, out bool moved);
+                        signal = (brightness, isNew, moved);
+                        scanSignals.Add(signalKey, signal);
+                    }
 
                     // OnlyMovement = 1 → show only first detection or when it moved.
-                    if (onlyMovement && !isNew && !moved)
+                    if (onlyMovement && !signal.IsNew && !signal.Moved)
                         continue;
 
-                    Color faded = DarkenColor(baseColor, brightness);
+                    Color faded = DarkenColor(baseColor, signal.Brightness);
 
                     string gridName = MakeShowName(grid);
                     MyGps gps = CreateGpsColored(position, gridName, GpsDescriptionGlobalSignals, faded);
@@ -1179,7 +1185,7 @@ namespace TorchPlugin
                     //Log.Info($"Target: grid={grid.DisplayName}, distance={Vector3D.Distance(radarPos, position)}, baseColor={baseColor}, faded={faded}");
 
                     bool insideAlertRange = Vector3D.Distance(radarPos, position) <= alertRange;
-                    SendRadarSound(steamId, targetId, isNew, moved, insideAlertRange, noAlertSound);
+                    SendRadarSound(steamId, targetId, signal.IsNew, signal.Moved, insideAlertRange, noAlertSound);
                 }
             }
 
