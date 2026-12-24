@@ -625,6 +625,7 @@
     <Compile Include="FactionScoreInfo.cs" />
     <Compile Include="GridCleanup.cs" />
     <Compile Include="OfflineDlcCache.cs" />
+    <Compile Include="OfflineProjectorPatch.cs" />
     <Compile Include="ProjectionOwnerScope.cs" />
     <Compile Include="ProjectionSkinDiagnostics.cs" />
     <Compile Include="PlanetaryConquest.cs" />
