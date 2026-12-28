@@ -1111,85 +1111,96 @@ namespace TorchPlugin
                 if (allowingRadars.Count == 0)
                     continue;
 
-                // Используем первый разрешающий радар как владельца для окраски / затухания / звука.
-                IMyBeacon ownerRadar = allowingRadars[0];
-                long radarOwnerId = ownerRadar.OwnerId;
-                IMyFaction radarOwnerFaction = MySession.Static.Factions?.TryGetPlayerFaction(radarOwnerId);
-                long ownerKey = radarOwnerFaction != null ? radarOwnerFaction.FactionId : radarOwnerId;
-
-                float alertRange = 100000f;
-                bool noAlertSound = false;
-                bool noHud = false;
-                bool enemiesOnly = false;
-                bool noStations = false;
-                bool noShips = false;
-                bool onlyPowered = false;
-                bool onlyMovement = false;
-                TryGetRadarSettings(ownerRadar, out alertRange, out noAlertSound, out noHud, out enemiesOnly, out noStations, out noShips, out onlyPowered, out onlyMovement);
-
-
-                //Log.Info($"Global radar on grid '{ownerRadar.CubeGrid.DisplayName}': alertRange={alertRange}");
-
-                Vector3D radarPos = ownerRadar.PositionComp.WorldAABB.Center;
+                // A shared radar must not hide targets detected by another eligible radar.
                 ulong steamId = MySession.Static.Players.TryGetSteamId(identityId);
-
-                foreach (var grid in gridsDetectable)
-                {
-                    if (grid == null || grid.Closed || grid.MarkedForClose)
-                        continue;
-
-                    // The radar must not detect the grid it is mounted on.
-                    if (ownerRadar.CubeGrid != null && grid.EntityId == ownerRadar.CubeGrid.EntityId)
-                        continue;
-
-                    // NoHud = 1 → no HUD markers (and no sound) from this radar.
-                    if (noHud)
-                        continue;
-
-                    // Detection filters from CustomData.
-                    if (noStations && grid.IsStatic)
-                        continue;
-                    if (noShips && !grid.IsStatic)
-                        continue;
-                    if (onlyPowered && ((IMyCubeGrid)grid).ResourceDistributor.MaxAvailableResourceByType(MyResourceDistributorComponent.ElectricityId) <= 0f)
-                        continue;
-                    if (enemiesOnly && !IsEnemyGrid(grid, radarOwnerId, radarOwnerFaction))
-                        continue;
-
-                    long targetId = grid.EntityId;
-                    Vector3D position = grid.PositionComp.WorldAABB.Center;
-
-                    // Friendly/Foe colour relative to the radar owner, with the mod's fallbacks.
-                    Color baseColor = ComputeGridColor(grid, radarOwnerId, radarOwnerFaction);
-
-                    var signalKey = (ownerKey, targetId);
-                    if (!scanSignals.TryGetValue(signalKey, out var signal))
-                    {
-                        float brightness = UpdateSignalState(ownerKey, targetId, position, out bool isNew, out bool moved);
-                        signal = (brightness, isNew, moved);
-                        scanSignals.Add(signalKey, signal);
-                    }
-
-                    // OnlyMovement = 1 → show only first detection or when it moved.
-                    if (onlyMovement && !signal.IsNew && !signal.Moved)
-                        continue;
-
-                    Color faded = DarkenColor(baseColor, signal.Brightness);
-
-                    string gridName = MakeShowName(grid);
-                    MyGps gps = CreateGpsColored(position, gridName, GpsDescriptionGlobalSignals, faded);
-                    MyGps gpsRef = gps;
-                    long entity = 0L;
-                    gpsCollection.SendAddGpsRequest(identityId, ref gpsRef, entity, false);
-
-                    //Log.Info($"Target: grid={grid.DisplayName}, distance={Vector3D.Distance(radarPos, position)}, baseColor={baseColor}, faded={faded}");
-
-                    bool insideAlertRange = Vector3D.Distance(radarPos, position) <= alertRange;
-                    SendRadarSound(steamId, targetId, signal.IsNew, signal.Moved, insideAlertRange, noAlertSound);
-                }
+                var sentTargets = new HashSet<long>();
+                foreach (var ownerRadar in allowingRadars.OrderByDescending(radar => IsOwnRadar(radar, identityId)))
+                    SendRadarContacts(ownerRadar, identityId, steamId, gpsCollection, scanSignals, sentTargets);
             }
 
             _gridsSeeded = true;
+        }
+
+        private void SendRadarContacts(IMyBeacon ownerRadar, long identityId, ulong steamId, MyGpsCollection gpsCollection,
+            Dictionary<(long OwnerKey, long TargetId), (float Brightness, bool IsNew, bool Moved)> scanSignals,
+            HashSet<long> sentTargets)
+        {
+            long radarOwnerId = ownerRadar.OwnerId;
+            IMyFaction radarOwnerFaction = MySession.Static.Factions?.TryGetPlayerFaction(radarOwnerId);
+            long ownerKey = radarOwnerFaction != null ? radarOwnerFaction.FactionId : radarOwnerId;
+
+            float alertRange = 100000f;
+            bool noAlertSound = false;
+            bool noHud = false;
+            bool enemiesOnly = false;
+            bool noStations = false;
+            bool noShips = false;
+            bool onlyPowered = false;
+            bool onlyMovement = false;
+            TryGetRadarSettings(ownerRadar, out alertRange, out noAlertSound, out noHud, out enemiesOnly, out noStations, out noShips, out onlyPowered, out onlyMovement);
+
+
+            //Log.Info($"Global radar on grid '{ownerRadar.CubeGrid.DisplayName}': alertRange={alertRange}");
+
+            Vector3D radarPos = ownerRadar.PositionComp.WorldAABB.Center;
+
+            foreach (var grid in gridsDetectable)
+            {
+                if (grid == null || grid.Closed || grid.MarkedForClose)
+                    continue;
+
+                // The radar must not detect the grid it is mounted on.
+                if (ownerRadar.CubeGrid != null && grid.EntityId == ownerRadar.CubeGrid.EntityId)
+                    continue;
+
+                // NoHud = 1 → no HUD markers (and no sound) from this radar.
+                if (noHud)
+                    continue;
+
+                // Detection filters from CustomData.
+                if (noStations && grid.IsStatic)
+                    continue;
+                if (noShips && !grid.IsStatic)
+                    continue;
+                if (onlyPowered && ((IMyCubeGrid)grid).ResourceDistributor.MaxAvailableResourceByType(MyResourceDistributorComponent.ElectricityId) <= 0f)
+                    continue;
+                if (enemiesOnly && !IsEnemyGrid(grid, radarOwnerId, radarOwnerFaction))
+                    continue;
+
+                long targetId = grid.EntityId;
+                Vector3D position = grid.PositionComp.WorldAABB.Center;
+
+                // Friendly/Foe colour relative to the radar owner, with the mod's fallbacks.
+                Color baseColor = ComputeGridColor(grid, radarOwnerId, radarOwnerFaction);
+
+                var signalKey = (ownerKey, targetId);
+                if (!scanSignals.TryGetValue(signalKey, out var signal))
+                {
+                    float brightness = UpdateSignalState(ownerKey, targetId, position, out bool isNew, out bool moved);
+                    signal = (brightness, isNew, moved);
+                    scanSignals.Add(signalKey, signal);
+                }
+
+                // OnlyMovement = 1 → show only first detection or when it moved.
+                if (onlyMovement && !signal.IsNew && !signal.Moved)
+                    continue;
+
+                if (!sentTargets.Add(targetId))
+                    continue;
+
+                Color faded = DarkenColor(baseColor, signal.Brightness);
+
+                string gridName = MakeShowName(grid);
+                MyGps gps = CreateGpsColored(position, gridName, GpsDescriptionGlobalSignals, faded);
+                MyGps gpsRef = gps;
+                long entity = 0L;
+                gpsCollection.SendAddGpsRequest(identityId, ref gpsRef, entity, false);
+
+                //Log.Info($"Target: grid={grid.DisplayName}, distance={Vector3D.Distance(radarPos, position)}, baseColor={baseColor}, faded={faded}");
+
+                bool insideAlertRange = Vector3D.Distance(radarPos, position) <= alertRange;
+                SendRadarSound(steamId, targetId, signal.IsNew, signal.Moved, insideAlertRange, noAlertSound);
+            }
         }
 
         private static void TryGetRadarSettings(IMyBeacon radar, out float alertRange, out bool noAlertSound, out bool noHud, out bool enemiesOnly, out bool noStations, out bool noShips, out bool onlyPowered, out bool onlyMovement)
@@ -1515,6 +1526,15 @@ namespace TorchPlugin
 
 
 
+        private static bool IsOwnRadar(IMyBeacon radar, long identityId)
+        {
+            if (identityId == radar.OwnerId)
+                return true;
+
+            var faction = MyAPIGateway.Session.Factions.TryGetPlayerFaction(radar.OwnerId);
+            return faction != null && faction.Members.ContainsKey(identityId);
+        }
+
         // Возвращает true, если targetPlayerId должен видеть сигнал от ownerBeacon
         private bool ShouldShare(IMyBeacon ownerBeacon, long targetPlayerId)
         {
@@ -1525,41 +1545,31 @@ namespace TorchPlugin
             if (logicType.FullName != "TerritoryBeaconBlock.RadarLogic")
                 return false;
 
+            // The share list grants additional access outside the owner's faction.
+            if (IsOwnRadar(ownerBeacon, targetPlayerId))
+                return true;
+
             var shareModeProp = logicType.GetProperty("ShareMode");
             if (shareModeProp == null) return false;
             int shareMode = (int)shareModeProp.GetValue(gameLogic);
 
-            long radarOwnerId = ownerBeacon.OwnerId;
-
             switch (shareMode)
             {
-                case 0: // OnlyMe
-                    return targetPlayerId == radarOwnerId;
-
-                case 1: // MyFaction
-                    if (targetPlayerId == radarOwnerId) return true;
-                    var ownerFaction = MyAPIGateway.Session.Factions.TryGetPlayerFaction(radarOwnerId);
-                    var targetFaction = MyAPIGateway.Session.Factions.TryGetPlayerFaction(targetPlayerId);
-                    return ownerFaction != null && targetFaction != null
-                        && ownerFaction.FactionId == targetFaction.FactionId;
-
                 case 2: // Everyone
                     return true;
 
                 case 3: // Factions
                     {
-                        if (targetPlayerId == radarOwnerId) return true;
-                        var tf = MyAPIGateway.Session.Factions.TryGetPlayerFaction(targetPlayerId);
-                        if (tf == null) return false;
+                        var targetFaction = MyAPIGateway.Session.Factions.TryGetPlayerFaction(targetPlayerId);
+                        if (targetFaction == null) return false;
                         var prop = logicType.GetProperty("SharedFactionIds");
                         if (prop == null) return false;
                         var set = prop.GetValue(gameLogic) as IEnumerable<long>;
-                        return set != null && set.Contains(tf.FactionId);
+                        return set != null && set.Contains(targetFaction.FactionId);
                     }
 
                 case 4: // Players
                     {
-                        if (targetPlayerId == radarOwnerId) return true;
                         var prop = logicType.GetProperty("SharedPlayerIds");
                         if (prop == null) return false;
                         var set = prop.GetValue(gameLogic) as IEnumerable<long>;
