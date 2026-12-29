@@ -30,7 +30,7 @@ namespace TorchPlugin
         private static readonly Dictionary<MyDefinitionId, double> WeaponDps = new Dictionary<MyDefinitionId, double>(MyDefinitionId.Comparer);
 
         private static List<string> uncapturablePlanets = new List<string> { "Overvent", "Pertam" };
-        private static Dictionary<MyPlanet, List<KeyValuePair<Vector3D, bool>>> planetPoints = new Dictionary<MyPlanet, List<KeyValuePair<Vector3D, bool>>>();
+        private static Dictionary<MyPlanet, List<Vector3D>> planetPoints = new Dictionary<MyPlanet, List<Vector3D>>();
         //static readonly MyDefinitionId MastBeaconDefId = new MyDefinitionId(typeof(MyObjectBuilder_Beacon), "LG_Ship_Mast_3");
         static readonly Dictionary<long, IMyEntity> _lastControlled = new Dictionary<long, IMyEntity>();
         static readonly Dictionary<long, DateTime> _movementIgnoreUntil = new Dictionary<long, DateTime>();
@@ -418,35 +418,7 @@ namespace TorchPlugin
                 playerName = player.DisplayName;
             }
 
-            // Get player grids
-            var playerGrids = new HashSet<MyCubeGrid>();
-
-            var entities = new HashSet<IMyEntity>();
-            MyAPIGateway.Entities.GetEntities(entities, e =>
-            {
-                if (!(e is MyCubeGrid grid))
-                    return false;
-
-                if (grid.IsPreview || grid.Physics == null || grid.Closed || grid.MarkedForClose)
-                    return false;
-
-                // Skip NPC grids
-                if (grid.IsNpcSpawnedGrid)
-                    return false;
-
-                var owners = grid.BigOwners;
-                if (owners == null || owners.Count == 0)
-                    return false;
-
-                return owners.Contains(identityId);
-            });
-
-            foreach (var e in entities)
-            {
-                if (e is MyCubeGrid g)
-                    playerGrids.Add(g);
-            }
-
+            var playerGrids = GetPlayerGrids(identityId);
             if (playerGrids.Count == 0)
                 return 0;
 
@@ -472,66 +444,15 @@ namespace TorchPlugin
                 if (points == null || points.Count == 0)
                     continue;
 
-                // Collect player beacons on this planet
-                var controlStations = new List<IMyBeacon>();
-
-                foreach (var grid in playerGrids)
-                {
-                    var gridPlanet = MyGamePruningStructure.GetClosestPlanet(grid.PositionComp.WorldAABB.Center);
-                    if (gridPlanet == null || gridPlanet.EntityId != planet.EntityId)
-                        continue;
-
-                    var fatBlocks = grid.GetFatBlocks();
-
-                    foreach (var block in fatBlocks)
-                    {
-                        if (!(block is IMyBeacon beacon))
-                            continue;
-
-                        if (!beacon.IsWorking)
-                            continue;
-
-                        var def = beacon.SlimBlock.BlockDefinition.Id;
-                        if (!MastBeaconDefIdList.Contains(def))
-                            continue;
-
-                        controlStations.Add(beacon);
-                        if (Plugin.debug) Log.Info($"CalculatePlayerTerritoryControl: Found control station on grid {beacon.CubeGrid.DisplayName}");
-                    }
-                }
-
+                var controlStations = GetControlStations(playerGrids, planet);
                 if (controlStations.Count == 0)
                     continue;
 
                 int coveredPlanetPoints = 0;
-                //int idx = 0;
-                for (int i = 0; i < points.Count; i++)
+                foreach (var position in points)
                 {
-                    var kv = points[i];              // KeyValuePair<Vector3D,bool>
-                    var pos = kv.Key;                // Vector3D
-                    bool inAny = false;
-
-                    foreach (var b in controlStations)
-                    {
-                        double r = b.Radius / 2;
-                        if (Plugin.debug) Log.Info($"CalculatePlayerTerritoryControl: Station control radius = {r}");
-                        if (Vector3D.DistanceSquared(pos, b.GetPosition()) <= r * r)
-                        {
-                            inAny = true;
-                            break;
-                        }
-                    }
-
-                    points[i] = new KeyValuePair<Vector3D, bool>(pos, false);
-                    if (inAny)
-                    {
-                        if (Plugin.debug) Log.Info($"CalculatePlayerTerritoryControl: point {i} ({pos.X},{pos.Y},{pos.Z}) is covered");
-
-                        // update bool flag to true
-                        points[i] = new KeyValuePair<Vector3D, bool>(pos, true);
-
+                    if (IsPointCovered(position, controlStations))
                         coveredPlanetPoints++;
-                    }
                 }
 
                 double coveragePlanetFraction = (double)coveredPlanetPoints / points.Count;
@@ -560,6 +481,82 @@ namespace TorchPlugin
         }
 
 
+        private static HashSet<MyCubeGrid> GetPlayerGrids(long identityId)
+        {
+            // Get player grids
+            var playerGrids = new HashSet<MyCubeGrid>();
+
+            var entities = new HashSet<IMyEntity>();
+            MyAPIGateway.Entities.GetEntities(entities, e =>
+            {
+                if (!(e is MyCubeGrid grid))
+                    return false;
+
+                if (grid.IsPreview || grid.Physics == null || grid.Closed || grid.MarkedForClose)
+                    return false;
+
+                // Skip NPC grids
+                if (grid.IsNpcSpawnedGrid)
+                    return false;
+
+                var owners = grid.BigOwners;
+                if (owners == null || owners.Count == 0)
+                    return false;
+
+                return owners.Contains(identityId);
+            });
+
+            foreach (var e in entities)
+            {
+                if (e is MyCubeGrid g)
+                    playerGrids.Add(g);
+            }
+            return playerGrids;
+        }
+
+        private static List<IMyBeacon> GetControlStations(HashSet<MyCubeGrid> playerGrids, MyPlanet planet)
+        {
+            // Collect player beacons on this planet
+            var controlStations = new List<IMyBeacon>();
+
+            foreach (var grid in playerGrids)
+            {
+                var gridPlanet = MyGamePruningStructure.GetClosestPlanet(grid.PositionComp.WorldAABB.Center);
+                if (gridPlanet == null || gridPlanet.EntityId != planet.EntityId)
+                    continue;
+
+                var fatBlocks = grid.GetFatBlocks();
+
+                foreach (var block in fatBlocks)
+                {
+                    if (!(block is IMyBeacon beacon))
+                        continue;
+
+                    if (!beacon.IsWorking)
+                        continue;
+
+                    var def = beacon.SlimBlock.BlockDefinition.Id;
+                    if (!MastBeaconDefIdList.Contains(def))
+                        continue;
+
+                    controlStations.Add(beacon);
+                    if (Plugin.debug) Log.Info($"CalculatePlayerTerritoryControl: Found control station on grid {beacon.CubeGrid.DisplayName}");
+                }
+            }
+            return controlStations;
+        }
+
+        private static bool IsPointCovered(Vector3D position, List<IMyBeacon> controlStations)
+        {
+            foreach (var beacon in controlStations)
+            {
+                double radius = beacon.Radius / 2;
+                if (Vector3D.DistanceSquared(position, beacon.GetPosition()) <= radius * radius)
+                    return true;
+            }
+            return false;
+        }
+
         private static void InitPlanetPoints()
         {
             foreach (var planet in MyPlanets.GetPlanets())
@@ -573,13 +570,13 @@ namespace TorchPlugin
                 double outerR = planet.MaximumRadius * Math.Pow((planet.Generator.SurfaceGravity / 0.05), 1.0 / 7.0);
 
                 var center = planet.PositionComp.WorldAABB.Center;
-                var list = new List<KeyValuePair<Vector3D, bool>>(pointCount);
+                var list = new List<Vector3D>(pointCount);
 
                 for (int i = 0; i < pointCount; i++)
                 {
                     int seed = MakeSeed(planet.EntityId, i);
                     Vector3D p = GeneratePointInShell(center, innerR, outerR, seed);
-                    list.Add(new KeyValuePair<Vector3D, bool>(p, false));
+                    list.Add(p);
                 }
 
                 planetPoints[planet] = list;
@@ -675,6 +672,7 @@ namespace TorchPlugin
             if (gpsCollection == null)
                 return;
 
+            var playerGrids = GetPlayerGrids(identityId);
             RemoveDebugGpsFromPlayer(identityId);
 
             int idx = 0;
@@ -694,16 +692,17 @@ namespace TorchPlugin
                 if (!planet.StorageName.Contains("EarthLike", StringComparison.OrdinalIgnoreCase))
                     continue;
 
-                foreach (var p in points)
+                var controlStations = GetControlStations(playerGrids, planet);
+                foreach (var position in points)
                 {
                     var gps = new MyGps
                     { 
-                        Coords = p.Key,
+                        Coords = position,
                         //Name = $"{namePrefix} {idx}",
                         Name = $"{idx}",
                         DisplayName = $"{namePrefix} {idx}",
                         Description = "TerritoryDebug",
-                        GPSColor = p.Value ? Color.Lime : Color.Plum,
+                        GPSColor = IsPointCovered(position, controlStations) ? Color.Lime : Color.Plum,
                         ShowOnHud = true,
                         IsContainerGPS = true
                     };
